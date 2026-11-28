@@ -39,6 +39,13 @@ python -m app.cli.create_super_admin --email admin@ornek.com --full-name "Platfo
 
 Parola gizli olarak iki kez sorulur ya da `SUPER_ADMIN_PASSWORD` ortam değişkeninden okunur, böylece komut geçmişinde görünmez. Veritabanı yalnızca bir Super Admin'e izin verir; ikinci denemede komut hata verir.
 
+## Şirket kullanıcı yönetimi ve Super Admin uçları
+
+- `POST /users` (yalnızca `company_admin`): oturum açan yöneticinin kendi şirketine `hr` veya `operator` hesabı ekler. Şirket bilgisi istek gövdesinden alınmaz, her zaman oturumdaki yöneticiden gelir. `company_admin` veya `super_admin` rolü verilmeye çalışılırsa `403`, mevcut e-posta için `409` döner.
+- `GET /users` (yalnızca `company_admin`): yalnızca oturum açan yöneticinin kendi şirketindeki kullanıcıları listeler; diğer şirketlerin kullanıcıları dönmez.
+- `GET /companies` ve `GET /companies/{company_id}` (yalnızca `super_admin`): kayıtlı şirketleri, şirket yöneticisi bilgilerini ve kullanıcı detaylarını listeler; diğer tüm roller `403` alır.
+- Kimlik doğrulama bağlantı noktası `app/api/auth.py` içindeki `get_current_user` bağımlılığıdır. Gerçek oturum/JWT doğrulaması `SCRUM-63` ile bu bağımlılığa bağlanana kadar kimliksiz istekler `401` döner.
+
 ## Testler
 
 ```sh

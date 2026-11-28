@@ -23,6 +23,14 @@ class UserRepository:
         stmt = select(User.id).where(User.role == UserRole.SUPER_ADMIN)
         return self._session.scalar(stmt) is not None
 
+    def list_by_company(self, company_id: uuid.UUID) -> list[User]:
+        stmt = (
+            select(User)
+            .where(User.company_id == company_id)
+            .order_by(User.created_at.asc(), User.email.asc())
+        )
+        return list(self._session.scalars(stmt).all())
+
     def add(
         self,
         *,

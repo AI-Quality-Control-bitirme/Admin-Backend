@@ -1,5 +1,7 @@
+import uuid
+
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.company import Company
 
@@ -17,3 +19,19 @@ class CompanyRepository:
         self._session.add(company)
         self._session.flush()
         return company
+
+    def list_all_with_users(self) -> list[Company]:
+        stmt = (
+            select(Company)
+            .options(selectinload(Company.users))
+            .order_by(Company.created_at.desc(), Company.name.asc())
+        )
+        return list(self._session.scalars(stmt).all())
+
+    def get_by_id_with_users(self, company_id: uuid.UUID) -> Company | None:
+        stmt = (
+            select(Company)
+            .options(selectinload(Company.users))
+            .where(Company.id == company_id)
+        )
+        return self._session.scalar(stmt)
