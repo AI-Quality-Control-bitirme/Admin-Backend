@@ -27,3 +27,13 @@ class CompanyRead(BaseModel):
 class CompanyRegistrationRead(BaseModel):
     company: CompanyRead
     admin: UserRead
+
+
+class CompanySummaryRead(CompanyRead):
+    admin: UserRead | None
+    user_count: int
+
+
+class CompanyDetailRead(CompanySummaryRead):
+    updated_at: datetime
+    users: list[UserRead]

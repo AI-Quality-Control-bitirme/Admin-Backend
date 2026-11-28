@@ -19,6 +19,13 @@ Password = Annotated[str, StringConstraints(min_length=8), AfterValidator(_check
 Email = Annotated[EmailStr, AfterValidator(str.lower)]
 
 
+class UserCreate(BaseModel):
+    full_name: FullName
+    email: Email
+    password: Password
+    role: UserRole
+
+
 class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
