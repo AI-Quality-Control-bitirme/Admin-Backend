@@ -1,0 +1,310 @@
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.auth import get_current_user
+from app.api.deps import get_stt_client
+from app.main import app
+from app.models import CallUpload, Company, User, UserRole
+from app.repositories.user_repository import UserRepository
+from app.services.stt_client import CORRELATION_HEADER, SttClient
+
+MP3_BYTES = b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x64" + b"\x00" * 64
+
+
+class FakeStt:
+    """In-memory stand-in for the STT Service call endpoints."""
+
+    def __init__(self) -> None:
+        self.calls: dict[str, dict[str, Any]] = {}
+        self.requests: list[httpx.Request] = []
+        self.down = False
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.down:
+            raise httpx.ConnectError("connection refused", request=request)
+        parts = request.url.path.strip("/").split("/")
+        if request.method == "POST" and parts == ["calls"]:
+            if b'filename="bad.wav"' in request.content:
+                return httpx.Response(415, json={"detail": "Only .mp3 files are accepted"})
+            call_id = str(uuid.uuid4())
+            now = datetime.now(timezone.utc).isoformat()
+            self.calls[call_id] = {
+                "id": call_id,
+                "processing_status": "pending",
+                "transcriptions": [],
+                "created_at": now,
+                "updated_at": now,
+            }
+            return httpx.Response(201, json=self.calls[call_id])
+        call = self.calls.get(parts[1]) if len(parts) >= 2 else None
+        if call is None:
+            return httpx.Response(404, json={"detail": "Call not found"})
+        if len(parts) == 2:
+            return httpx.Response(200, json=call)
+        if call["processing_status"] == "completed":
+            return httpx.Response(
+                200,
+                json={
+                    "call_id": call["id"],
+                    "transcription_id": str(uuid.uuid4()),
+                    "transcript_text": "Merhaba, Ege Mavi Otel.",
+                    "language": "tr",
+                    "created_at": call["updated_at"],
+                    "updated_at": call["updated_at"],
+                },
+            )
+        error = call["transcriptions"][-1]["error_message"] if call["transcriptions"] else None
+        return httpx.Response(
+            409,
+            json={
+                "detail": {
+                    "message": "Transcription is not ready yet",
+                    "call_id": call["id"],
+                    "processing_status": call["processing_status"],
+                    "error_message": error,
+                }
+            },
+        )
+
+    def set_status(self, call_id: uuid.UUID | str, status: str, error: str | None = None) -> None:
+        call = self.calls[str(call_id)]
+        call["processing_status"] = status
+        if error:
+            call["transcriptions"].append(
+                {"error_message": error, "created_at": datetime.now(timezone.utc).isoformat()}
+            )
+
+
+@pytest.fixture
+def stt() -> Iterator[FakeStt]:
+    fake = FakeStt()
+    app.dependency_overrides[get_stt_client] = lambda: SttClient(
+        "http://stt.test", timeout=5, transport=httpx.MockTransport(fake)
+    )
+    yield fake
+    app.dependency_overrides.pop(get_stt_client, None)
+
+
+@contextmanager
+def acting_as(user: User) -> Iterator[None]:
+    app.dependency_overrides[get_current_user] = lambda: user
+    try:
+        yield
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+def seed_users(db_session: Session, company_name: str = "Ege Mavi Otel") -> dict[UserRole, User]:
+    company = Company(name=company_name)
+    db_session.add(company)
+    db_session.flush()
+    repository = UserRepository(db_session)
+    slug = company_name.lower().replace(" ", "")
+    users = {
+        role: repository.add(
+            email=f"{role.value}@{slug}.example",
+            full_name=role.value,
+            password="guclu-parola-1",
+            role=role,
+            company_id=None if role is UserRole.SUPER_ADMIN else company.id,
+        )
+        for role in UserRole
+        if role is not UserRole.SUPER_ADMIN or not db_session.scalar(
+            select(User).where(User.role == UserRole.SUPER_ADMIN)
+        )
+    }
+    db_session.commit()
+    return users
+
+
+def upload(client: TestClient, filename: str = "call-001.mp3", content: bytes = MP3_BYTES, **data: str):
+    return client.post(
+        "/calls",
+        files={"audio": (filename, content, "audio/mpeg")},
+        data=data,
+    )
+
+
+@pytest.mark.parametrize("role", [UserRole.COMPANY_ADMIN, UserRole.HR])
+def test_upload_creates_call_with_correlation_id(
+    client: TestClient, db_session: Session, stt: FakeStt, role: UserRole
+) -> None:
+    actor = seed_users(db_session)[role]
+
+    with acting_as(actor):
+        response = upload(client, external_call_id="pbx-42", caller_number="+905551234567")
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["stage"] == "uploaded"
+    assert body["is_terminal"] is False
+    assert body["original_filename"] == "call-001.mp3"
+    assert body["error_message"] is None
+    correlation_id = uuid.UUID(body["correlation_id"])
+
+    request = stt.requests[-1]
+    assert request.headers[CORRELATION_HEADER] == str(correlation_id)
+    assert b'name="correlation_id"' in request.content
+    assert str(correlation_id).encode() in request.content
+    assert b"pbx-42" in request.content
+
+    record = db_session.get(CallUpload, uuid.UUID(body["call_id"]))
+    assert record is not None
+    assert record.correlation_id == correlation_id
+    assert record.company_id == actor.company_id
+    assert record.uploaded_by_id == actor.id
+
+
+def test_status_follows_stt_until_transcribed(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    actor = seed_users(db_session)[UserRole.HR]
+    with acting_as(actor):
+        call_id = upload(client).json()["call_id"]
+
+        stt.set_status(call_id, "processing")
+        processing = client.get(f"/calls/{call_id}").json()
+        transcript_pending = client.get(f"/calls/{call_id}/transcript")
+
+        stt.set_status(call_id, "completed")
+        done = client.get(f"/calls/{call_id}").json()
+        transcript = client.get(f"/calls/{call_id}/transcript")
+
+    assert processing["stage"] == "transcribing"
+    assert processing["is_terminal"] is False
+    assert transcript_pending.status_code == 409
+    assert transcript_pending.json()["detail"]["stage"] == "transcribing"
+    assert done["stage"] == "transcribed"
+    assert done["is_terminal"] is True
+    assert transcript.status_code == 200
+    assert transcript.json()["transcript_text"] == "Merhaba, Ege Mavi Otel."
+    assert transcript.json()["correlation_id"] == done["correlation_id"]
+
+
+def test_failed_transcription_reports_error_summary(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    actor = seed_users(db_session)[UserRole.COMPANY_ADMIN]
+    with acting_as(actor):
+        call_id = upload(client).json()["call_id"]
+        stt.set_status(call_id, "failed", error="Audio file not found")
+        status_body = client.get(f"/calls/{call_id}").json()
+        transcript = client.get(f"/calls/{call_id}/transcript")
+
+    assert status_body["stage"] == "failed"
+    assert status_body["is_terminal"] is True
+    assert status_body["error_message"] == "Audio file not found"
+    assert transcript.status_code == 409
+    assert transcript.json()["detail"] == {
+        "message": "Transcription failed",
+        "stage": "failed",
+        "error_message": "Audio file not found",
+    }
+
+
+def test_stt_validation_error_is_passed_through_without_recording_call(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    actor = seed_users(db_session)[UserRole.HR]
+    with acting_as(actor):
+        response = upload(client, filename="bad.wav")
+
+    assert response.status_code == 415
+    assert response.json()["detail"] == "Only .mp3 files are accepted"
+    assert db_session.scalars(select(CallUpload)).all() == []
+
+
+def test_oversize_and_empty_files_are_rejected_before_stt(
+    client: TestClient, db_session: Session, stt: FakeStt, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MAX_UPLOAD_SIZE_MB", "1")
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+    actor = seed_users(db_session)[UserRole.HR]
+    try:
+        with acting_as(actor):
+            too_big = upload(client, content=MP3_BYTES + b"\x00" * (1024 * 1024))
+            empty = upload(client, content=b"")
+    finally:
+        get_settings.cache_clear()
+
+    assert too_big.status_code == 413
+    assert empty.status_code == 422
+    assert stt.requests == []
+
+
+def test_invalid_metadata_returns_422(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    actor = seed_users(db_session)[UserRole.HR]
+    with acting_as(actor):
+        response = upload(client, caller_number="9" * 65)
+
+    assert response.status_code == 422
+    assert stt.requests == []
+
+
+def test_unreachable_stt_returns_502(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    actor = seed_users(db_session)[UserRole.HR]
+    stt.down = True
+    with acting_as(actor):
+        response = upload(client)
+
+    assert response.status_code == 502
+    assert db_session.scalars(select(CallUpload)).all() == []
+
+
+def test_other_company_cannot_see_call(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    owner = seed_users(db_session, "Ege Mavi Otel")[UserRole.HR]
+    stranger = seed_users(db_session, "Kapadokya Konak")[UserRole.COMPANY_ADMIN]
+    with acting_as(owner):
+        call_id = upload(client).json()["call_id"]
+
+    with acting_as(stranger):
+        assert client.get(f"/calls/{call_id}").status_code == 404
+        assert client.get(f"/calls/{call_id}/transcript").status_code == 404
+
+
+def test_unknown_call_returns_404(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    actor = seed_users(db_session)[UserRole.HR]
+    with acting_as(actor):
+        response = client.get(f"/calls/{uuid.uuid4()}")
+
+    assert response.status_code == 404
+    assert stt.requests == []
+
+
+@pytest.mark.parametrize("role", [UserRole.OPERATOR, UserRole.SUPER_ADMIN])
+def test_roles_without_upload_permission_are_forbidden(
+    client: TestClient, db_session: Session, stt: FakeStt, role: UserRole
+) -> None:
+    actor = seed_users(db_session)[role]
+    with acting_as(actor):
+        assert upload(client).status_code == 403
+        assert client.get(f"/calls/{uuid.uuid4()}").status_code == 403
+    assert stt.requests == []
+
+
+def test_unauthenticated_upload_returns_401(client: TestClient, stt: FakeStt) -> None:
+    response = upload(client)
+
+    assert response.status_code == 401
+    assert response.headers.get("www-authenticate") == "Bearer"
+    assert stt.requests == []

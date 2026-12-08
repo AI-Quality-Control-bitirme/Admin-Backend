@@ -1,9 +1,14 @@
+from collections.abc import Generator
+
 from fastapi import Depends
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings, get_settings
 from app.db.session import get_db
+from app.services.call_service import CallService
 from app.services.company_service import CompanyService
 from app.services.registration_service import RegistrationService
+from app.services.stt_client import SttClient
 from app.services.user_service import UserService
 
 
@@ -23,3 +28,20 @@ def get_company_service(
     session: Session = Depends(get_db),
 ) -> CompanyService:
     return CompanyService(session)
+
+
+def get_stt_client(
+    settings: Settings = Depends(get_settings),
+) -> Generator[SttClient, None, None]:
+    client = SttClient(settings.stt_service_url, timeout=settings.stt_timeout_seconds)
+    try:
+        yield client
+    finally:
+        client.close()
+
+
+def get_call_service(
+    session: Session = Depends(get_db),
+    stt: SttClient = Depends(get_stt_client),
+) -> CallService:
+    return CallService(session, stt)
