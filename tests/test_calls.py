@@ -56,11 +56,12 @@ class FakeStt:
                 200,
                 json={
                     "call_id": call["id"],
-                    "transcription_id": str(uuid.uuid4()),
+                    "transcription_id": call.get("transcription_id", str(uuid.uuid4())),
                     "transcript_text": "Merhaba, Ege Mavi Otel.",
                     "language": "tr",
                     "created_at": call["updated_at"],
                     "updated_at": call["updated_at"],
+                    "segments": call.get("segments", []),
                 },
             )
         error = call["transcriptions"][-1]["error_message"] if call["transcriptions"] else None

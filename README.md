@@ -75,6 +75,25 @@ Aşama adları SCRUM-80'deki durum sözleşmesiyle uyumludur; `evaluating` ve `e
 
 STT'nin doğrulama hataları (`413`, `415`, `422`) aynı durum koduyla ve ayrıntıyla Panel'e iletilir; bu durumda çağrı kaydı oluşmaz. STT Service'e ulaşılamazsa `502` döner.
 
+## Konuşmacı rolü düzeltme (SCRUM-82)
+
+Önce `alembic upgrade head` çalıştırın. HR (kalite analisti), kendi şirketine
+ait bir çağrının rollerini `PATCH /calls/{call_id}/transcript/speakers` ile
+düzeltebilir. Company Admin transkripti okuyabilir.
+
+```json
+{
+  "transcription_id": "<GET /calls/{call_id}/transcript yanıtındaki UUID>",
+  "corrections": { "<segment_id>": "customer" }
+}
+```
+
+Düzeltmeler orijinal STT verisinden ayrı saklanır. Panel ve düzeltilmiş rolleri
+kullanması gereken tüketiciler Admin'deki `GET /calls/{call_id}/transcript`
+yanıtını okur. `segments` içindeki `start` ve `end` saniye cinsindendir ve
+AIP şemasına uygundur. Transkript değişirse eski düzeltmeler uygulanmaz ve
+eski transkript kimliğiyle kaydetme isteği `409` döner.
+
 ## Testler
 
 ```sh
