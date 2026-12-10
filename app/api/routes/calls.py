@@ -42,16 +42,16 @@ def _http_error(exc: Exception) -> HTTPException:
     "",
     response_model=CallStatusRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Upload a call recording (MP3) to the STT Service",
+    summary="Upload a call recording (MP3 or WAV) to the STT Service",
     responses={
         413: {"description": "File larger than MAX_UPLOAD_SIZE_MB"},
-        415: {"description": "Not an MP3 file (reported by the STT Service)"},
+        415: {"description": "Unsupported or invalid audio file (reported by the STT Service)"},
         422: {"description": "Missing or empty file, or invalid metadata"},
         502: {"description": "STT Service unreachable or failed"},
     },
 )
 def upload_call(
-    audio: Annotated[UploadFile, File(description="Call recording in MP3 format")],
+    audio: Annotated[UploadFile, File(description="Call recording in MP3 or WAV format")],
     external_call_id: Annotated[str | None, Form()] = None,
     caller_number: Annotated[str | None, Form()] = None,
     callee_number: Annotated[str | None, Form()] = None,

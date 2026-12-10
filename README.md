@@ -56,7 +56,7 @@ Uçları yalnızca `company_admin` ve `hr` rolleri kullanabilir. `operator` ve `
 
 | Uç | Açıklama |
 | --- | --- |
-| `POST /calls` | `multipart/form-data`: `audio` (MP3, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu döner. |
+| `POST /calls` | `multipart/form-data`: `audio` (MP3 veya WAV, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu döner. |
 | `GET /calls/{call_id}` | Çağrının güncel aşaması. |
 | `GET /calls/{call_id}/transcript` | Transkript hazırsa `200`, hazır değilse veya başarısız olduysa `409`. |
 
