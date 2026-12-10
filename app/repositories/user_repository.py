@@ -16,6 +16,9 @@ class UserRepository:
         stmt = select(User).where(User.email == email.lower())
         return self._session.scalar(stmt)
 
+    def get_by_id(self, user_id: uuid.UUID) -> User | None:
+        return self._session.get(User, user_id)
+
     def email_exists(self, email: str) -> bool:
         return self.get_by_email(email) is not None
 

@@ -1,26 +1,59 @@
-"""Authentication and role-guard dependencies.
+"""Bearer-token authentication and role-guard dependencies."""
 
-`get_current_user` is the integration seam for SCRUM-63 (authentication and RBAC).
-Until SCRUM-63 wires real token/session verification here, requests without an
-authenticated user receive 401 Unauthorized. Tests override `get_current_user`
-to exercise role and company-isolation rules.
-"""
-
+import uuid
 from collections.abc import Callable
 
+import jwt
 from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
 
+from app.core.config import Settings, get_settings
+from app.core.security import decode_access_token
+from app.db.session import get_db
 from app.models.enums import UserRole
 from app.models.user import User
+from app.repositories.user_repository import UserRepository
 
 
-def get_current_user() -> User:
-    """Return the signed-in User. Replaced by SCRUM-63 token authentication."""
-    raise HTTPException(
+bearer = HTTPBearer(auto_error=False)
+
+
+def _authentication_required() -> HTTPException:
+    return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Authentication required",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> User:
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise _authentication_required()
+
+    try:
+        payload = decode_access_token(
+            credentials.credentials,
+            secret=settings.jwt_secret,
+            issuer=settings.jwt_issuer,
+        )
+        user_id = uuid.UUID(str(payload["sub"]))
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError) as exc:
+        raise _authentication_required() from exc
+
+    user = UserRepository(session).get_by_id(user_id)
+    expected_company_id = str(user.company_id) if user and user.company_id else None
+    if (
+        user is None
+        or payload.get("role") != user.role.value
+        or payload.get("company_id") != expected_company_id
+    ):
+        raise _authentication_required()
+    return user
 
 
 def get_current_active_user(

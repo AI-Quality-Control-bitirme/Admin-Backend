@@ -29,6 +29,8 @@ uvicorn app.main:app --reload --port 8001
 
 `POST /companies/register` şirketi ve ilk Company Admin hesabını tek işlemde oluşturur. İstek gövdesi: `company_name`, `admin_full_name`, `admin_email`, `admin_password` (en az 8 karakter). Şirket adı (büyük/küçük harf farkı gözetmeden) ya da e-posta zaten kayıtlıysa `409` döner. Parolalar bcrypt ile saklanır ve hiçbir yanıtta dönmez.
 
+`POST /auth/login` bütün aktif kullanıcı rolleri için e-posta ve parola kabul eder. Başarılı yanıtta HS256 imzalı, süreli bir Bearer token, kullanıcı bilgisi ve şirket adı döner. Korumalı uçlar kullanıcıyı bu token üzerinden veritabanından tekrar yükler; rol veya şirket bilgisi değişmiş eski tokenlar kabul edilmez.
+
 ## Super Admin hesabı
 
 Super Admin API üzerinden oluşturulamaz. Sunucuda bir kez şu komutla oluşturulur:
@@ -44,7 +46,7 @@ Parola gizli olarak iki kez sorulur ya da `SUPER_ADMIN_PASSWORD` ortam değişke
 - `POST /users` (yalnızca `company_admin`): oturum açan yöneticinin kendi şirketine `hr` veya `operator` hesabı ekler. Şirket bilgisi istek gövdesinden alınmaz, her zaman oturumdaki yöneticiden gelir. `company_admin` veya `super_admin` rolü verilmeye çalışılırsa `403`, mevcut e-posta için `409` döner.
 - `GET /users` (yalnızca `company_admin`): yalnızca oturum açan yöneticinin kendi şirketindeki kullanıcıları listeler; diğer şirketlerin kullanıcıları dönmez.
 - `GET /companies` ve `GET /companies/{company_id}` (yalnızca `super_admin`): kayıtlı şirketleri, şirket yöneticisi bilgilerini ve kullanıcı detaylarını listeler; diğer tüm roller `403` alır.
-- Kimlik doğrulama bağlantı noktası `app/api/auth.py` içindeki `get_current_user` bağımlılığıdır. Gerçek oturum/JWT doğrulaması `SCRUM-63` ile bu bağımlılığa bağlanana kadar kimliksiz istekler `401` döner.
+- Kimlik doğrulama `app/api/auth.py` içindeki `get_current_user` bağımlılığı üzerinden Bearer token ile yapılır. Kimliksiz, süresi dolmuş, değiştirilmiş veya veritabanındaki rol/şirket bilgisiyle uyuşmayan tokenlar `401` döner.
 
 ## Testler
 

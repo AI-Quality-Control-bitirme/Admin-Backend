@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,6 +24,13 @@ class Settings(BaseSettings):
     )
 
     cors_origins: str = "http://localhost:5173"
+
+    jwt_secret: str = Field(
+        default="admin-service-development-secret-change-me",
+        min_length=32,
+    )
+    jwt_issuer: str = "admin-service"
+    jwt_ttl_seconds: int = Field(default=28800, ge=300, le=604800)
 
     @property
     def cors_origin_list(self) -> list[str]:
