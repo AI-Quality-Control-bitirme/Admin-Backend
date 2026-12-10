@@ -35,7 +35,7 @@ class FakeStt:
         parts = request.url.path.strip("/").split("/")
         if request.method == "POST" and parts == ["calls"]:
             if b'filename="bad.wav"' in request.content:
-                return httpx.Response(415, json={"detail": "Only .mp3 files are accepted"})
+                return httpx.Response(415, json={"detail": "File content is not a valid WAV stream"})
             call_id = str(uuid.uuid4())
             now = datetime.now(timezone.utc).isoformat()
             self.calls[call_id] = {
@@ -56,11 +56,12 @@ class FakeStt:
                 200,
                 json={
                     "call_id": call["id"],
-                    "transcription_id": str(uuid.uuid4()),
+                    "transcription_id": call.get("transcription_id", str(uuid.uuid4())),
                     "transcript_text": "Merhaba, Ege Mavi Otel.",
                     "language": "tr",
                     "created_at": call["updated_at"],
                     "updated_at": call["updated_at"],
+                    "segments": call.get("segments", []),
                 },
             )
         error = call["transcriptions"][-1]["error_message"] if call["transcriptions"] else None
@@ -220,7 +221,7 @@ def test_stt_validation_error_is_passed_through_without_recording_call(
         response = upload(client, filename="bad.wav")
 
     assert response.status_code == 415
-    assert response.json()["detail"] == "Only .mp3 files are accepted"
+    assert response.json()["detail"] == "File content is not a valid WAV stream"
     assert db_session.scalars(select(CallUpload)).all() == []
 
 

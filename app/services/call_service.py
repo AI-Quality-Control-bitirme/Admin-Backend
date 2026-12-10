@@ -5,9 +5,12 @@ import uuid
 from typing import Any
 
 import httpx
+from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.call_upload import CallUpload
+from app.models.enums import UserRole
 from app.models.user import User
 from app.schemas.call import (
     STT_STATUS_TO_STAGE,
@@ -16,8 +19,10 @@ from app.schemas.call import (
     CallStatusRead,
     CallTranscriptRead,
     CallUploadMetadata,
+    SpeakerCorrectionsUpdate,
 )
 from app.services.errors import (
+    ConflictError,
     ForbiddenError,
     NotFoundError,
     UpstreamRejectedError,
@@ -131,6 +136,56 @@ class CallService:
 
     def get_transcript(self, *, actor: User, call_id: uuid.UUID) -> CallTranscriptRead:
         record = self._get_record(actor, call_id)
+        return self._apply_speaker_corrections(self._fetch_transcript(record), record)
+
+    def save_speaker_corrections(
+        self, *, actor: User, call_id: uuid.UUID, update: SpeakerCorrectionsUpdate,
+    ) -> CallTranscriptRead:
+        if actor.role != UserRole.HR:
+            raise ForbiddenError("Only quality analysts can edit speaker roles")
+        record = self._get_record(actor, call_id)
+        raw = self._fetch_transcript(record)
+        if raw.transcription_id != update.transcription_id:
+            raise ConflictError("The transcript has changed; reload it before editing")
+        original = {segment.segment_id: segment.speaker for segment in raw.segments}
+        if not update.corrections.keys() <= original.keys():
+            raise ValueError("Corrections refer to unknown transcript segments")
+
+        # Lock only after the upstream read. Preserve edits to other segments
+        # when analysts save changes to the same transcript concurrently.
+        record = self._session.scalar(
+            select(CallUpload)
+            .where(CallUpload.call_id == call_id, CallUpload.company_id == actor.company_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if record is None:
+            raise NotFoundError("Call not found")
+        merged = dict(record.speaker_corrections or {}) if (
+            record.corrected_transcription_id == raw.transcription_id
+        ) else {}
+        merged.update(update.corrections)
+        record.corrected_transcription_id = raw.transcription_id
+        record.speaker_corrections = {key: role for key, role in merged.items() if original.get(key) != role}
+        result = self._apply_speaker_corrections(raw, record)
+        self._session.commit()
+        return result
+
+    @staticmethod
+    def _apply_speaker_corrections(raw: CallTranscriptRead, record: CallUpload) -> CallTranscriptRead:
+        if record.corrected_transcription_id != raw.transcription_id or not record.speaker_corrections:
+            return raw
+        corrections = record.speaker_corrections
+        return raw.model_copy(update={
+            "segments": [
+                segment.model_copy(update={"speaker": corrections[segment.segment_id]})
+                if segment.segment_id in corrections else segment
+                for segment in raw.segments
+            ],
+        })
+
+    def _fetch_transcript(self, record: CallUpload) -> CallTranscriptRead:
+        call_id = record.call_id
         response = self._stt.get_transcript(call_id, correlation_id=record.correlation_id)
         if response.status_code == 409:
             detail = _detail(response)
@@ -145,15 +200,19 @@ class CallService:
             raise UpstreamUnavailableError(
                 f"STT Service returned HTTP {response.status_code}"
             )
-        body = response.json()
-        return CallTranscriptRead(
-            call_id=record.call_id,
-            correlation_id=record.correlation_id,
-            transcription_id=body["transcription_id"],
-            transcript_text=body["transcript_text"],
-            language=body.get("language"),
-            created_at=body["created_at"],
-        )
+        try:
+            body = response.json()
+            return CallTranscriptRead(
+                call_id=record.call_id,
+                correlation_id=record.correlation_id,
+                transcription_id=body["transcription_id"],
+                transcript_text=body["transcript_text"],
+                language=body.get("language"),
+                created_at=body["created_at"],
+                segments=body.get("segments", []),
+            )
+        except (ValidationError, ValueError, KeyError, TypeError) as exc:
+            raise UpstreamUnavailableError("STT Service returned an invalid transcript") from exc
 
     @staticmethod
     def _require_company(actor: User) -> uuid.UUID:

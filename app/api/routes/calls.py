@@ -10,9 +10,10 @@ from app.api.deps import get_call_service
 from app.core.config import Settings, get_settings
 from app.models.enums import UserRole
 from app.models.user import User
-from app.schemas.call import CallStatusRead, CallTranscriptRead, CallUploadMetadata
+from app.schemas.call import CallStatusRead, CallTranscriptRead, CallUploadMetadata, SpeakerCorrectionsUpdate
 from app.services.call_service import CallService, TranscriptNotReadyError
 from app.services.errors import (
+    ConflictError,
     ForbiddenError,
     NotFoundError,
     UpstreamRejectedError,
@@ -24,6 +25,7 @@ router = APIRouter(prefix="/calls", tags=["calls"])
 # Company Admins and HR (quality analysts / team leaders) upload recordings; Operators
 # are the representatives being evaluated and Super Admins have no company.
 require_call_manager = require_roles(UserRole.COMPANY_ADMIN, UserRole.HR)
+require_analyst = require_roles(UserRole.HR)
 
 
 def _http_error(exc: Exception) -> HTTPException:
@@ -40,16 +42,16 @@ def _http_error(exc: Exception) -> HTTPException:
     "",
     response_model=CallStatusRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Upload a call recording (MP3) to the STT Service",
+    summary="Upload a call recording (MP3 or WAV) to the STT Service",
     responses={
         413: {"description": "File larger than MAX_UPLOAD_SIZE_MB"},
-        415: {"description": "Not an MP3 file (reported by the STT Service)"},
+        415: {"description": "Unsupported or invalid audio file (reported by the STT Service)"},
         422: {"description": "Missing or empty file, or invalid metadata"},
         502: {"description": "STT Service unreachable or failed"},
     },
 )
 def upload_call(
-    audio: Annotated[UploadFile, File(description="Call recording in MP3 format")],
+    audio: Annotated[UploadFile, File(description="Call recording in MP3 or WAV format")],
     external_call_id: Annotated[str | None, Form()] = None,
     caller_number: Annotated[str | None, Form()] = None,
     callee_number: Annotated[str | None, Form()] = None,
@@ -104,6 +106,27 @@ def get_call_status(
 ) -> CallStatusRead:
     try:
         return service.get_status(actor=actor, call_id=call_id)
+    except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.patch(
+    "/{call_id}/transcript/speakers",
+    response_model=CallTranscriptRead,
+    summary="Save analyst corrections to the transcript speaker roles",
+)
+def correct_speaker_roles(
+    call_id: uuid.UUID,
+    payload: SpeakerCorrectionsUpdate,
+    actor: User = Depends(require_analyst),
+    service: CallService = Depends(get_call_service),
+) -> CallTranscriptRead:
+    try:
+        return service.save_speaker_corrections(actor=actor, call_id=call_id, update=payload)
+    except (ConflictError, TranscriptNotReadyError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
         raise _http_error(exc) from exc
 

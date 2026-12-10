@@ -56,7 +56,7 @@ Uçları yalnızca `company_admin` ve `hr` rolleri kullanabilir. `operator` ve `
 
 | Uç | Açıklama |
 | --- | --- |
-| `POST /calls` | `multipart/form-data`: `audio` (MP3, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu döner. |
+| `POST /calls` | `multipart/form-data`: `audio` (MP3 veya WAV, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu döner. |
 | `GET /calls/{call_id}` | Çağrının güncel aşaması. |
 | `GET /calls/{call_id}/transcript` | Transkript hazırsa `200`, hazır değilse veya başarısız olduysa `409`. |
 
@@ -74,6 +74,25 @@ Aşama adları SCRUM-80'deki durum sözleşmesiyle uyumludur; `evaluating` ve `e
 `correlation_id`, STT'ye hem `X-Correlation-ID` başlığında hem de `correlation_id` form alanında gönderilir ve Admin Service loglarına yazılır. STT Service bu alanı SCRUM-80 ile saklamaya başlayana kadar yok sayar.
 
 STT'nin doğrulama hataları (`413`, `415`, `422`) aynı durum koduyla ve ayrıntıyla Panel'e iletilir; bu durumda çağrı kaydı oluşmaz. STT Service'e ulaşılamazsa `502` döner.
+
+## Konuşmacı rolü düzeltme (SCRUM-82)
+
+Önce `alembic upgrade head` çalıştırın. HR (kalite analisti), kendi şirketine
+ait bir çağrının rollerini `PATCH /calls/{call_id}/transcript/speakers` ile
+düzeltebilir. Company Admin transkripti okuyabilir.
+
+```json
+{
+  "transcription_id": "<GET /calls/{call_id}/transcript yanıtındaki UUID>",
+  "corrections": { "<segment_id>": "customer" }
+}
+```
+
+Düzeltmeler orijinal STT verisinden ayrı saklanır. Panel ve düzeltilmiş rolleri
+kullanması gereken tüketiciler Admin'deki `GET /calls/{call_id}/transcript`
+yanıtını okur. `segments` içindeki `start` ve `end` saniye cinsindendir ve
+AIP şemasına uygundur. Transkript değişirse eski düzeltmeler uygulanmaz ve
+eski transkript kimliğiyle kaydetme isteği `409` döner.
 
 ## Testler
 

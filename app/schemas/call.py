@@ -1,8 +1,9 @@
 import enum
 import uuid
 from datetime import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 
 class CallStage(str, enum.Enum):
@@ -41,6 +42,41 @@ class CallStatusRead(BaseModel):
     updated_at: datetime | None
 
 
+SpeakerRole = Literal["representative", "customer"]
+SegmentID = Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class TranscriptSegment(BaseModel):
+    segment_id: SegmentID
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+    text: str
+    speaker: SpeakerRole
+
+    @model_validator(mode="after")
+    def check_time_range(self) -> "TranscriptSegment":
+        if self.end_ms < self.start_ms:
+            raise ValueError("end_ms must not precede start_ms")
+        return self
+
+    @computed_field
+    @property
+    def start(self) -> float:
+        return self.start_ms / 1000
+
+    @computed_field
+    @property
+    def end(self) -> float:
+        return self.end_ms / 1000
+
+
+class SpeakerCorrectionsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    transcription_id: uuid.UUID
+    corrections: dict[SegmentID, SpeakerRole] = Field(min_length=1)
+
+
 class CallTranscriptRead(BaseModel):
     call_id: uuid.UUID
     correlation_id: uuid.UUID
@@ -48,3 +84,4 @@ class CallTranscriptRead(BaseModel):
     transcript_text: str
     language: str | None
     created_at: datetime
+    segments: list[TranscriptSegment] = Field(default_factory=list)
