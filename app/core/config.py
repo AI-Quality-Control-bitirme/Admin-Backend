@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     jwt_issuer: str = "admin-service"
     jwt_ttl_seconds: int = Field(default=28800, ge=300, le=604800)
 
+    stt_service_url: str = "http://localhost:8002"
+    stt_timeout_seconds: float = Field(default=30.0, gt=0)
+    max_upload_size_mb: int = Field(default=25, ge=1)
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

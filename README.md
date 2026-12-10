@@ -48,13 +48,40 @@ Parola gizli olarak iki kez sorulur ya da `SUPER_ADMIN_PASSWORD` ortam değişke
 - `GET /companies` ve `GET /companies/{company_id}` (yalnızca `super_admin`): kayıtlı şirketleri, şirket yöneticisi bilgilerini ve kullanıcı detaylarını listeler; diğer tüm roller `403` alır.
 - Kimlik doğrulama `app/api/auth.py` içindeki `get_current_user` bağımlılığı üzerinden Bearer token ile yapılır. Kimliksiz, süresi dolmuş, değiştirilmiş veya veritabanındaki rol/şirket bilgisiyle uyuşmayan tokenlar `401` döner.
 
+## Çağrı yükleme ve işlem durumu (SCRUM-81)
+
+Panel, ses kaydını doğrudan STT Service'e değil bu servise gönderir. Admin Service oturumu ve rolü doğrular, bir `correlation_id` üretir ve kaydı `STT_SERVICE_URL` adresindeki STT Service'e iletir. Yükleme kaydı (`call_uploads` tablosu) çağrıyı şirkete, yükleyen kullanıcıya ve `correlation_id`'ye bağlar.
+
+Uçları yalnızca `company_admin` ve `hr` rolleri kullanabilir. `operator` ve `super_admin` `403`, kimliksiz istekler `401` alır. Başka şirketin çağrısı `404` döner.
+
+| Uç | Açıklama |
+| --- | --- |
+| `POST /calls` | `multipart/form-data`: `audio` (MP3, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu döner. |
+| `GET /calls/{call_id}` | Çağrının güncel aşaması. |
+| `GET /calls/{call_id}/transcript` | Transkript hazırsa `200`, hazır değilse veya başarısız olduysa `409`. |
+
+Durum yanıtı: `call_id`, `correlation_id`, `original_filename`, `stage`, `is_terminal`, `error_message`, `uploaded_at`, `updated_at`.
+
+| `stage` | STT `processing_status` | Son durum mu? |
+| --- | --- | --- |
+| `uploaded` | `pending` | Hayır |
+| `transcribing` | `processing` | Hayır |
+| `transcribed` | `completed` | Evet |
+| `failed` | `failed` | Evet; `error_message` doludur |
+
+Aşama adları SCRUM-80'deki durum sözleşmesiyle uyumludur; `evaluating` ve `evaluation_complete` aşamaları AIP değerlendirmesi bağlandığında eklenecektir.
+
+`correlation_id`, STT'ye hem `X-Correlation-ID` başlığında hem de `correlation_id` form alanında gönderilir ve Admin Service loglarına yazılır. STT Service bu alanı SCRUM-80 ile saklamaya başlayana kadar yok sayar.
+
+STT'nin doğrulama hataları (`413`, `415`, `422`) aynı durum koduyla ve ayrıntıyla Panel'e iletilir; bu durumda çağrı kaydı oluşmaz. STT Service'e ulaşılamazsa `502` döner.
+
 ## Testler
 
 ```sh
 pytest
 ```
 
-Testler bellek içi SQLite kullanır, PostgreSQL gerektirmez.
+Testler bellek içi SQLite kullanır, PostgreSQL gerektirmez. Çağrı uçlarının testleri STT Service yerine `httpx.MockTransport` ile çalışan sahte bir servis kullanır.
 
 ## Yeni migration
 
