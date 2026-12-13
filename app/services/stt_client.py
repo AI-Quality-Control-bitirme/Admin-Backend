@@ -41,20 +41,20 @@ class SttClient:
             response = self._client.request(method, path, headers=headers, **kwargs)
         except httpx.HTTPError as exc:
             logger.error(
-                "STT Service request %s %s failed (correlation_id=%s): %s",
+                "STT Service request %s %s failed: %s",
                 method,
                 path,
-                correlation_id,
                 exc,
+                extra={"correlation_id": str(correlation_id) if correlation_id else "-"},
             )
             raise UpstreamUnavailableError("STT Service is unreachable") from exc
         if response.status_code >= 500:
             logger.error(
-                "STT Service %s %s returned %s (correlation_id=%s)",
+                "STT Service %s %s returned %s",
                 method,
                 path,
                 response.status_code,
-                correlation_id,
+                extra={"correlation_id": str(correlation_id) if correlation_id else "-"},
             )
             raise UpstreamUnavailableError(
                 f"STT Service failed with HTTP {response.status_code}"
@@ -70,7 +70,6 @@ class SttClient:
         metadata: dict[str, str],
         correlation_id: uuid.UUID,
     ) -> httpx.Response:
-        # STT ignores unknown form fields; SCRUM-80 makes it persist correlation_id.
         data = {**metadata, "correlation_id": str(correlation_id)}
         return self._request(
             "POST",

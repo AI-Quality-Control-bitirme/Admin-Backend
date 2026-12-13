@@ -10,9 +10,15 @@ from app.api.deps import get_call_service
 from app.core.config import Settings, get_settings
 from app.models.enums import UserRole
 from app.models.user import User
-from app.schemas.call import CallStatusRead, CallTranscriptRead, CallUploadMetadata
+from app.schemas.call import (
+    CallStatusRead,
+    CallTranscriptRead,
+    CallUploadMetadata,
+    EvaluationAdvance,
+)
 from app.services.call_service import CallService, TranscriptNotReadyError
 from app.services.errors import (
+    ConflictError,
     ForbiddenError,
     NotFoundError,
     UpstreamRejectedError,
@@ -31,6 +37,8 @@ def _http_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
     if isinstance(exc, NotFoundError):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    if isinstance(exc, ConflictError):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     if isinstance(exc, UpstreamRejectedError):
         return HTTPException(status_code=exc.status_code, detail=exc.detail)
     return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
@@ -93,6 +101,23 @@ def upload_call(
 
 
 @router.get(
+    "/correlation/{correlation_id}",
+    response_model=CallStatusRead,
+    summary="Processing stage of an uploaded call, looked up by correlation id",
+    responses={404: {"description": "Unknown correlation id, or another company's call"}},
+)
+def get_call_status_by_correlation(
+    correlation_id: uuid.UUID,
+    actor: User = Depends(require_call_manager),
+    service: CallService = Depends(get_call_service),
+) -> CallStatusRead:
+    try:
+        return service.get_status_by_correlation(actor=actor, correlation_id=correlation_id)
+    except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get(
     "/{call_id}",
     response_model=CallStatusRead,
     summary="Processing stage of an uploaded call",
@@ -105,6 +130,44 @@ def get_call_status(
     try:
         return service.get_status(actor=actor, call_id=call_id)
     except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post(
+    "/{call_id}/evaluation",
+    response_model=CallStatusRead,
+    summary="Advance the evaluation stub for a transcribed call",
+    responses={
+        409: {"description": "Transcription is not complete, or it failed"},
+        422: {"description": "fail is true without an error summary"},
+    },
+)
+def advance_evaluation(
+    call_id: uuid.UUID,
+    payload: EvaluationAdvance | None = None,
+    actor: User = Depends(require_call_manager),
+    service: CallService = Depends(get_call_service),
+) -> CallStatusRead:
+    """Stand-in for the AIP evaluation request until that HTTP API exists.
+
+    The first call moves `transcribed` to `evaluating`. The next call moves it to
+    `evaluation_complete`, or to `failed` when `fail` is true. `correlation_id` on
+    the job is the id that request will send.
+    """
+    body = payload or EvaluationAdvance()
+    if body.fail and not body.error_message:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A failed evaluation needs an error summary",
+        )
+    try:
+        return service.advance_evaluation(
+            actor=actor,
+            call_id=call_id,
+            fail=body.fail,
+            error_message=body.error_message,
+        )
+    except (ForbiddenError, NotFoundError, ConflictError, UpstreamUnavailableError) as exc:
         raise _http_error(exc) from exc
 
 
