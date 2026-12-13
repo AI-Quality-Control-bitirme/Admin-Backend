@@ -1,3 +1,4 @@
+import logging
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -185,7 +186,7 @@ def test_status_follows_stt_until_transcribed(
     assert transcript_pending.status_code == 409
     assert transcript_pending.json()["detail"]["stage"] == "transcribing"
     assert done["stage"] == "transcribed"
-    assert done["is_terminal"] is True
+    assert done["is_terminal"] is False
     assert transcript.status_code == 200
     assert transcript.json()["transcript_text"] == "Merhaba, Ege Mavi Otel."
     assert transcript.json()["correlation_id"] == done["correlation_id"]
@@ -300,6 +301,91 @@ def test_roles_without_upload_permission_are_forbidden(
         assert upload(client).status_code == 403
         assert client.get(f"/calls/{uuid.uuid4()}").status_code == 403
     assert stt.requests == []
+
+
+def test_correlation_status_follows_evaluation_stub(
+    client: TestClient, db_session: Session, stt: FakeStt, caplog
+) -> None:
+    actor = seed_users(db_session)[UserRole.HR]
+    with acting_as(actor):
+        with caplog.at_level(logging.INFO):
+            uploaded = upload(client).json()
+        call_id = uploaded["call_id"]
+        correlation_id = uploaded["correlation_id"]
+
+        stt.set_status(call_id, "completed")
+        transcribed = client.get(f"/calls/correlation/{correlation_id}").json()
+        evaluating = client.post(f"/calls/{call_id}/evaluation", json={}).json()
+        complete = client.post(f"/calls/{call_id}/evaluation", json={}).json()
+
+    assert transcribed["stage"] == "transcribed"
+    assert transcribed["correlation_id"] == correlation_id
+    assert evaluating["stage"] == "evaluating"
+    assert evaluating["is_terminal"] is False
+    assert complete["stage"] == "evaluation_complete"
+    assert complete["is_terminal"] is True
+    assert complete["error_message"] is None
+    assert any(
+        getattr(record, "correlation_id", None) == correlation_id for record in caplog.records
+    )
+
+
+def test_unknown_correlation_id_returns_404(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    actor = seed_users(db_session)[UserRole.COMPANY_ADMIN]
+    with acting_as(actor):
+        response = client.get(f"/calls/correlation/{uuid.uuid4()}")
+
+    assert response.status_code == 404
+    assert stt.requests == []
+
+
+def test_other_company_correlation_id_returns_404(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    owner = seed_users(db_session, "Ege Mavi Otel")[UserRole.HR]
+    stranger = seed_users(db_session, "Kapadokya Konak")[UserRole.COMPANY_ADMIN]
+    with acting_as(owner):
+        correlation_id = upload(client).json()["correlation_id"]
+
+    with acting_as(stranger):
+        assert client.get(f"/calls/correlation/{correlation_id}").status_code == 404
+
+
+def test_evaluation_failure_has_error_summary(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    actor = seed_users(db_session)[UserRole.COMPANY_ADMIN]
+    with acting_as(actor):
+        call_id = upload(client).json()["call_id"]
+        stt.set_status(call_id, "completed")
+        client.post(f"/calls/{call_id}/evaluation", json={})
+        missing = client.post(
+            f"/calls/{call_id}/evaluation",
+            json={"fail": True},
+        )
+        failed = client.post(
+            f"/calls/{call_id}/evaluation",
+            json={"fail": True, "error_message": "AIP rubric missing"},
+        )
+
+    assert failed.status_code == 200
+    assert failed.json()["stage"] == "failed"
+    assert failed.json()["error_message"] == "AIP rubric missing"
+    assert failed.json()["is_terminal"] is True
+    assert missing.status_code == 422
+
+
+def test_evaluation_before_transcript_is_conflict(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    actor = seed_users(db_session)[UserRole.HR]
+    with acting_as(actor):
+        call_id = upload(client).json()["call_id"]
+        response = client.post(f"/calls/{call_id}/evaluation", json={})
+
+    assert response.status_code == 409
 
 
 def test_unauthenticated_upload_returns_401(client: TestClient, stt: FakeStt) -> None:
