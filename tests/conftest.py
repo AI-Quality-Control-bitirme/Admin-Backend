@@ -8,6 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.db.base import Base
 from app.db.session import get_db
+from app.evaluation.catalog import seed_catalog
 from app.main import app
 from app.models import Company, User  # noqa: F401
 
@@ -21,6 +22,8 @@ def db_session() -> Generator[Session, None, None]:
     )
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine, autoflush=False)()
+    seed_catalog(session)
+    session.commit()
     try:
         yield session
     finally:

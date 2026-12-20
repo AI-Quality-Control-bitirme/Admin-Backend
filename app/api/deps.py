@@ -7,6 +7,7 @@ from app.core.config import Settings, get_settings
 from app.db.session import get_db
 from app.services.call_service import CallService
 from app.services.company_service import CompanyService
+from app.services.evaluation_service import EvaluationService
 from app.services.registration_service import RegistrationService
 from app.services.stt_client import SttClient
 from app.services.user_service import UserService
@@ -45,3 +46,9 @@ def get_call_service(
     stt: SttClient = Depends(get_stt_client),
 ) -> CallService:
     return CallService(session, stt)
+
+
+def get_evaluation_service(
+    session: Session = Depends(get_db),
+) -> EvaluationService:
+    return EvaluationService(session)

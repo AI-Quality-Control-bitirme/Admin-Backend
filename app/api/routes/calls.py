@@ -11,11 +11,14 @@ from app.core.config import Settings, get_settings
 from app.models.enums import UserRole
 from app.models.user import User
 from app.schemas.call import (
+    CallListItem,
     CallStatusRead,
     CallTranscriptRead,
     CallUploadMetadata,
     EvaluationAdvance,
+    EvaluationDraftUpdate,
     SpeakerCorrectionsUpdate,
+    TranscriptEditsUpdate,
 )
 from app.services.call_service import CallService, TranscriptNotReadyError
 from app.services.errors import (
@@ -103,6 +106,21 @@ def upload_call(
 
 
 @router.get(
+    "",
+    response_model=list[CallListItem],
+    summary="Company calls and past scorecards",
+)
+def list_calls(
+    actor: User = Depends(require_call_manager),
+    service: CallService = Depends(get_call_service),
+) -> list[CallListItem]:
+    try:
+        return service.list_calls(actor=actor)
+    except ForbiddenError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get(
     "/correlation/{correlation_id}",
     response_model=CallStatusRead,
     summary="Processing stage of an uploaded call, looked up by correlation id",
@@ -156,6 +174,27 @@ def correct_speaker_roles(
         raise _http_error(exc) from exc
 
 
+@router.patch(
+    "/{call_id}/transcript",
+    response_model=CallTranscriptRead,
+    summary="Save company admin or HR transcript edits",
+)
+def save_transcript_edits(
+    call_id: uuid.UUID,
+    payload: TranscriptEditsUpdate,
+    actor: User = Depends(require_call_manager),
+    service: CallService = Depends(get_call_service),
+) -> CallTranscriptRead:
+    try:
+        return service.save_transcript_edits(actor=actor, call_id=call_id, update=payload)
+    except (ConflictError, TranscriptNotReadyError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
+        raise _http_error(exc) from exc
+
+
 @router.post(
     "/{call_id}/evaluation",
     response_model=CallStatusRead,
@@ -191,6 +230,61 @@ def advance_evaluation(
             error_message=body.error_message,
         )
     except (ForbiddenError, NotFoundError, ConflictError, UpstreamUnavailableError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get(
+    "/{call_id}/evaluation/draft",
+    summary="Draft scorecard for a completed evaluation",
+)
+def get_evaluation_draft(
+    call_id: uuid.UUID,
+    actor: User = Depends(require_call_manager),
+    service: CallService = Depends(get_call_service),
+) -> dict:
+    try:
+        return service.get_evaluation_draft(actor=actor, call_id=call_id)
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.put(
+    "/{call_id}/evaluation/draft",
+    summary="Save manual scorecard edits",
+)
+def save_evaluation_draft(
+    call_id: uuid.UUID,
+    payload: EvaluationDraftUpdate,
+    actor: User = Depends(require_call_manager),
+    service: CallService = Depends(get_call_service),
+) -> dict:
+    try:
+        return service.save_evaluation_draft(actor=actor, call_id=call_id, update=payload)
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post(
+    "/{call_id}/evaluation/rerun",
+    response_model=CallStatusRead,
+    summary="Re-run evaluation from the current transcript",
+)
+def rerun_evaluation(
+    call_id: uuid.UUID,
+    actor: User = Depends(require_call_manager),
+    service: CallService = Depends(get_call_service),
+) -> CallStatusRead:
+    try:
+        return service.rerun_evaluation(actor=actor, call_id=call_id)
+    except (ConflictError, TranscriptNotReadyError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
         raise _http_error(exc) from exc
 
 

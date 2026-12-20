@@ -60,6 +60,20 @@ class CallStatusRead(BaseModel):
     updated_at: datetime | None
 
 
+class CallListItem(BaseModel):
+    """Company-scoped call row for the past scorecard list."""
+
+    call_id: uuid.UUID
+    correlation_id: uuid.UUID
+    original_filename: str
+    uploaded_at: datetime
+    evaluation_phase: EvaluationPhase
+    overall_score: float | None = None
+    call_type: str | None = None
+    scorecard_ready: bool
+    error_message: str | None = None
+
+
 SpeakerRole = Literal["representative", "customer"]
 SegmentID = Annotated[str, Field(min_length=1, max_length=128)]
 
@@ -93,6 +107,42 @@ class SpeakerCorrectionsUpdate(BaseModel):
 
     transcription_id: uuid.UUID
     corrections: dict[SegmentID, SpeakerRole] = Field(min_length=1)
+
+
+class TranscriptSegmentEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    segment_id: SegmentID
+    speaker: SpeakerRole
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class TranscriptEditsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    transcription_id: uuid.UUID
+    segments: list[TranscriptSegmentEdit] = Field(min_length=1)
+
+
+class CriterionScoreEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    criterion_id: str = Field(min_length=1, max_length=32)
+    score: int | None = Field(default=None, ge=0, le=5)
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class AgentScoreEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent: str = Field(min_length=1, max_length=64)
+    criteria: list[CriterionScoreEdit] = Field(min_length=1)
+
+
+class EvaluationDraftUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agents: list[AgentScoreEdit] = Field(min_length=1)
 
 
 class CallTranscriptRead(BaseModel):

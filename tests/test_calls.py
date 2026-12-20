@@ -395,3 +395,65 @@ def test_unauthenticated_upload_returns_401(client: TestClient, stt: FakeStt) ->
     assert response.status_code == 401
     assert response.headers.get("www-authenticate") == "Bearer"
     assert stt.requests == []
+
+
+@pytest.mark.parametrize("role", [UserRole.COMPANY_ADMIN, UserRole.HR])
+def test_list_calls_returns_company_scorecards(
+    client: TestClient, db_session: Session, stt: FakeStt, role: UserRole
+) -> None:
+    actor = seed_users(db_session)[role]
+    with acting_as(actor):
+        first = upload(client, filename="istanbul.wav").json()
+        second = upload(client, filename="kaz.wav").json()
+        record = db_session.get(CallUpload, uuid.UUID(second["call_id"]))
+        assert record is not None
+        record.evaluation_phase = "complete"
+        record.evaluation_draft = {
+            "call_id": second["call_id"],
+            "call_type": "enquiry",
+            "overall_score": 96,
+        }
+        db_session.commit()
+        listed = client.get("/calls")
+
+    assert listed.status_code == 200
+    body = listed.json()
+    by_id = {item["call_id"]: item for item in body}
+    assert set(by_id) == {first["call_id"], second["call_id"]}
+    assert by_id[second["call_id"]]["original_filename"] == "kaz.wav"
+    assert by_id[second["call_id"]]["evaluation_phase"] == "complete"
+    assert by_id[second["call_id"]]["overall_score"] == 96
+    assert by_id[second["call_id"]]["call_type"] == "enquiry"
+    assert by_id[second["call_id"]]["scorecard_ready"] is True
+    assert by_id[first["call_id"]]["scorecard_ready"] is False
+    assert by_id[first["call_id"]]["overall_score"] is None
+    assert [request.method for request in stt.requests] == ["POST", "POST"]
+
+
+def test_list_calls_hides_other_company_rows(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    owner = seed_users(db_session, "Ege Mavi Otel")[UserRole.HR]
+    stranger = seed_users(db_session, "Kapadokya Konak")[UserRole.COMPANY_ADMIN]
+    with acting_as(owner):
+        upload(client)
+    with acting_as(stranger):
+        listed = client.get("/calls")
+
+    assert listed.status_code == 200
+    assert listed.json() == []
+
+
+@pytest.mark.parametrize("role", [UserRole.OPERATOR, UserRole.SUPER_ADMIN])
+def test_list_calls_forbidden_for_other_roles(
+    client: TestClient, db_session: Session, stt: FakeStt, role: UserRole
+) -> None:
+    actor = seed_users(db_session)[role]
+    with acting_as(actor):
+        assert client.get("/calls").status_code == 403
+
+
+def test_unauthenticated_list_returns_401(client: TestClient, stt: FakeStt) -> None:
+    response = client.get("/calls")
+    assert response.status_code == 401
+    assert stt.requests == []

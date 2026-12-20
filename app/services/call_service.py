@@ -15,12 +15,15 @@ from app.models.user import User
 from app.schemas.call import (
     STT_STATUS_TO_STAGE,
     TERMINAL_STAGES,
+    CallListItem,
     CallStage,
     CallStatusRead,
     CallTranscriptRead,
     CallUploadMetadata,
+    EvaluationDraftUpdate,
     EvaluationPhase,
     SpeakerCorrectionsUpdate,
+    TranscriptEditsUpdate,
 )
 from app.services.errors import (
     ConflictError,
@@ -126,7 +129,40 @@ class CallService:
 
     def get_status(self, *, actor: User, call_id: uuid.UUID) -> CallStatusRead:
         record = self._get_record(actor, call_id)
+        status = self._status_from_stt(record)
+        self._maybe_start_evaluation(record, status.stage)
+        self._session.refresh(record)
         return self._status_from_stt(record)
+
+    def get_evaluation_draft(self, *, actor: User, call_id: uuid.UUID) -> dict:
+        record = self._get_record(actor, call_id)
+        if record.evaluation_phase != EvaluationPhase.COMPLETE.value or not record.evaluation_draft:
+            raise ConflictError(record.evaluation_error or "Evaluation is not ready")
+        return record.evaluation_draft
+
+    def list_calls(self, *, actor: User) -> list[CallListItem]:
+        company_id = self._require_company(actor)
+        records = self._session.scalars(
+            select(CallUpload)
+            .where(CallUpload.company_id == company_id)
+            .order_by(CallUpload.created_at.desc(), CallUpload.call_id.desc())
+        ).all()
+        return [self._list_item(record) for record in records]
+
+    def _maybe_start_evaluation(self, record: CallUpload, stage: CallStage) -> None:
+        from app.core.config import get_settings
+        from app.services.evaluation_job import mark_evaluating, run_evaluation_job
+        import threading
+
+        settings = get_settings()
+        if not settings.aip_enabled or stage is not CallStage.TRANSCRIBED:
+            return
+        if not mark_evaluating(record):
+            return
+        self._session.commit()
+        threading.Thread(
+            target=run_evaluation_job, args=(record.call_id,), daemon=True
+        ).start()
 
     def get_status_by_correlation(
         self, *, actor: User, correlation_id: uuid.UUID
@@ -205,7 +241,10 @@ class CallService:
 
     def get_transcript(self, *, actor: User, call_id: uuid.UUID) -> CallTranscriptRead:
         record = self._get_record(actor, call_id)
-        return self._apply_speaker_corrections(self._fetch_transcript(record), record)
+        return self.corrected_transcript(record)
+
+    def corrected_transcript(self, record: CallUpload) -> CallTranscriptRead:
+        return self._apply_transcript_edits(self._fetch_transcript(record), record)
 
     def save_speaker_corrections(
         self, *, actor: User, call_id: uuid.UUID, update: SpeakerCorrectionsUpdate,
@@ -236,21 +275,141 @@ class CallService:
         merged.update(update.corrections)
         record.corrected_transcription_id = raw.transcription_id
         record.speaker_corrections = {key: role for key, role in merged.items() if original.get(key) != role}
-        result = self._apply_speaker_corrections(raw, record)
+        result = self._apply_transcript_edits(raw, record)
         self._session.commit()
         return result
 
+    def save_transcript_edits(
+        self, *, actor: User, call_id: uuid.UUID, update: TranscriptEditsUpdate,
+    ) -> CallTranscriptRead:
+        record = self._get_record(actor, call_id)
+        raw = self._fetch_transcript(record)
+        if raw.transcription_id != update.transcription_id:
+            raise ConflictError("The transcript has changed; reload it before editing")
+        original = {segment.segment_id: segment for segment in raw.segments}
+        edited_ids = [segment.segment_id for segment in update.segments]
+        if len(edited_ids) != len(set(edited_ids)) or not set(edited_ids) <= original.keys():
+            raise ValueError("Edits refer to unknown transcript segments")
+
+        record = self._locked_record(actor, call_id)
+        speakers = dict(record.speaker_corrections or {}) if (
+            record.corrected_transcription_id == raw.transcription_id
+        ) else {}
+        texts = dict(record.transcript_text_edits or {}) if (
+            record.corrected_transcription_id == raw.transcription_id
+        ) else {}
+        for segment in update.segments:
+            source = original[segment.segment_id]
+            if segment.speaker == source.speaker:
+                speakers.pop(segment.segment_id, None)
+            else:
+                speakers[segment.segment_id] = segment.speaker
+            cleaned = segment.text.strip()
+            if cleaned == source.text:
+                texts.pop(segment.segment_id, None)
+            else:
+                texts[segment.segment_id] = cleaned
+        record.corrected_transcription_id = raw.transcription_id
+        record.speaker_corrections = speakers or None
+        record.transcript_text_edits = texts or None
+        result = self._apply_transcript_edits(raw, record)
+        if record.evaluation_draft:
+            draft = dict(record.evaluation_draft)
+            draft["transcript"] = {
+                "transcription_id": str(result.transcription_id),
+                "transcript_text": result.transcript_text,
+                "language": result.language,
+                "created_at": result.created_at.isoformat(),
+                "segments": [segment.model_dump() for segment in result.segments],
+            }
+            record.evaluation_draft = draft
+        self._session.commit()
+        return result
+
+    def save_evaluation_draft(
+        self, *, actor: User, call_id: uuid.UUID, update: EvaluationDraftUpdate,
+    ) -> dict:
+        record = self._get_record(actor, call_id)
+        if record.evaluation_phase != EvaluationPhase.COMPLETE.value or not record.evaluation_draft:
+            raise ConflictError(record.evaluation_error or "Evaluation is not ready")
+        draft = dict(record.evaluation_draft)
+        agents = [dict(agent) for agent in draft.get("agents") or []]
+        by_agent = {agent.get("agent"): agent for agent in agents}
+        for incoming in update.agents:
+            current = by_agent.get(incoming.agent)
+            if current is None:
+                raise ValueError(f"Unknown agent {incoming.agent}")
+            criteria = [dict(row) for row in current.get("criteria") or []]
+            by_id = {row.get("criterion_id"): row for row in criteria}
+            for edit in incoming.criteria:
+                row = by_id.get(edit.criterion_id)
+                if row is None:
+                    raise ValueError(f"Unknown criterion {edit.criterion_id}")
+                row["score"] = edit.score
+                row["reason"] = edit.reason.strip()
+            current["criteria"] = criteria
+        draft["agents"] = agents
+        draft["overall_score"] = _overall_from_agents(agents)
+        draft["manually_edited"] = True
+        record.evaluation_draft = draft
+        self._session.commit()
+        return draft
+
+    def rerun_evaluation(self, *, actor: User, call_id: uuid.UUID) -> CallStatusRead:
+        from app.core.config import get_settings
+        from app.services.evaluation_job import run_evaluation_job
+        import threading
+
+        settings = get_settings()
+        if not settings.aip_enabled:
+            raise ConflictError("Evaluation service is not configured")
+        record = self._get_record(actor, call_id)
+        status = self._status_from_stt(record)
+        if status.stage is CallStage.FAILED and record.evaluation_phase != EvaluationPhase.FAILED.value:
+            raise ConflictError("Transcription failed; evaluation cannot start")
+        if record.evaluation_phase == EvaluationPhase.EVALUATING.value:
+            raise ConflictError("Evaluation is already running")
+        transcript = self.corrected_transcript(record)
+        if not transcript.segments and not transcript.transcript_text:
+            raise ConflictError("Transcription is not complete")
+        record.evaluation_phase = EvaluationPhase.EVALUATING.value
+        record.evaluation_error = None
+        self._session.commit()
+        threading.Thread(
+            target=run_evaluation_job, args=(record.call_id,), daemon=True
+        ).start()
+        self._session.refresh(record)
+        return self._status(record, self._fetch_call(record))
+
+    def _locked_record(self, actor: User, call_id: uuid.UUID) -> CallUpload:
+        record = self._session.scalar(
+            select(CallUpload)
+            .where(CallUpload.call_id == call_id, CallUpload.company_id == actor.company_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if record is None:
+            raise NotFoundError("Call not found")
+        return record
+
     @staticmethod
-    def _apply_speaker_corrections(raw: CallTranscriptRead, record: CallUpload) -> CallTranscriptRead:
-        if record.corrected_transcription_id != raw.transcription_id or not record.speaker_corrections:
+    def _apply_transcript_edits(raw: CallTranscriptRead, record: CallUpload) -> CallTranscriptRead:
+        if record.corrected_transcription_id != raw.transcription_id:
             return raw
-        corrections = record.speaker_corrections
+        speakers = record.speaker_corrections or {}
+        texts = record.transcript_text_edits or {}
+        if not speakers and not texts:
+            return raw
+        segments = [
+            segment.model_copy(update={
+                **({"speaker": speakers[segment.segment_id]} if segment.segment_id in speakers else {}),
+                **({"text": texts[segment.segment_id]} if segment.segment_id in texts else {}),
+            })
+            for segment in raw.segments
+        ]
         return raw.model_copy(update={
-            "segments": [
-                segment.model_copy(update={"speaker": corrections[segment.segment_id]})
-                if segment.segment_id in corrections else segment
-                for segment in raw.segments
-            ],
+            "segments": segments,
+            "transcript_text": " ".join(segment.text for segment in segments),
         })
 
     def _fetch_transcript(self, record: CallUpload) -> CallTranscriptRead:
@@ -315,7 +474,7 @@ class CallService:
         elif stage is CallStage.FAILED:
             error_message = record.evaluation_error or "Evaluation failed"
         else:
-            error_message = None
+            error_message = record.evaluation_error
         return CallStatusRead(
             call_id=record.call_id,
             correlation_id=record.correlation_id,
@@ -326,6 +485,39 @@ class CallService:
             uploaded_at=record.created_at,
             updated_at=call.get("updated_at"),
         )
+
+    @staticmethod
+    def _list_item(record: CallUpload) -> CallListItem:
+        draft = record.evaluation_draft if isinstance(record.evaluation_draft, dict) else {}
+        score = draft.get("overall_score")
+        call_type = draft.get("call_type")
+        ready = (
+            record.evaluation_phase == EvaluationPhase.COMPLETE.value
+            and record.evaluation_draft is not None
+        )
+        return CallListItem(
+            call_id=record.call_id,
+            correlation_id=record.correlation_id,
+            original_filename=record.original_filename,
+            uploaded_at=record.created_at,
+            evaluation_phase=EvaluationPhase(record.evaluation_phase),
+            overall_score=float(score) if isinstance(score, (int, float)) else None,
+            call_type=str(call_type) if isinstance(call_type, str) else None,
+            scorecard_ready=ready,
+            error_message=record.evaluation_error,
+        )
+
+
+def _overall_from_agents(agents: list[dict]) -> float | None:
+    scores = [
+        row.get("score")
+        for agent in agents
+        for row in agent.get("criteria") or []
+        if isinstance(row.get("score"), (int, float))
+    ]
+    if not scores:
+        return None
+    return round(100.0 * (sum(float(score) for score in scores) / 5.0) / len(scores), 2)
 
 
 def _pipeline_stage(stt_stage: CallStage, phase: str) -> CallStage:
