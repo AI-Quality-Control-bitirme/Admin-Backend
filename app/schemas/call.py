@@ -11,10 +11,21 @@ class CallStage(str, enum.Enum):
     UPLOADED = "uploaded"
     TRANSCRIBING = "transcribing"
     TRANSCRIBED = "transcribed"
+    EVALUATING = "evaluating"
+    EVALUATION_COMPLETE = "evaluation_complete"
     FAILED = "failed"
 
 
-TERMINAL_STAGES = frozenset({CallStage.TRANSCRIBED, CallStage.FAILED})
+class EvaluationPhase(str, enum.Enum):
+    """Persisted evaluation progress. STT status is stored by the STT Service."""
+
+    NONE = "none"
+    EVALUATING = "evaluating"
+    COMPLETE = "complete"
+    FAILED = "failed"
+
+
+TERMINAL_STAGES = frozenset({CallStage.EVALUATION_COMPLETE, CallStage.FAILED})
 
 STT_STATUS_TO_STAGE = {
     "pending": CallStage.UPLOADED,
@@ -22,6 +33,13 @@ STT_STATUS_TO_STAGE = {
     "completed": CallStage.TRANSCRIBED,
     "failed": CallStage.FAILED,
 }
+
+
+class EvaluationAdvance(BaseModel):
+    """Body for the evaluation stub. Omit it to move one stage forward."""
+
+    fail: bool = False
+    error_message: str | None = Field(default=None, min_length=1)
 
 
 class CallUploadMetadata(BaseModel):
