@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, Uuid, func
+from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -24,6 +24,8 @@ class CallUpload(Base):
         Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    corrected_transcription_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    speaker_corrections: Mapped[dict[str, str] | None] = mapped_column(JSON)
     evaluation_phase: Mapped[str] = mapped_column(
         String(32), nullable=False, default="none", server_default="none"
     )
