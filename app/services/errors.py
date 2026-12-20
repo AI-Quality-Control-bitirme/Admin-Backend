@@ -10,6 +10,10 @@ class NotFoundError(Exception):
     """The requested resource does not exist."""
 
 
+class InvalidInputError(Exception):
+    """The request is well formed but refers to a catalog entry that does not exist."""
+
+
 class UpstreamUnavailableError(Exception):
     """A downstream service (e.g. the STT Service) could not be reached or failed."""
 

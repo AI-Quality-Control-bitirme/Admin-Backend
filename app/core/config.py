@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,7 +23,7 @@ class Settings(BaseSettings):
         "postgresql+psycopg://admin_user:admin_pass@localhost:5433/admin_db"
     )
 
-    cors_origins: str = "http://localhost:5173"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     jwt_secret: str = Field(
         default="admin-service-development-secret-change-me",
@@ -34,7 +34,18 @@ class Settings(BaseSettings):
 
     stt_service_url: str = "http://localhost:8002"
     stt_timeout_seconds: float = Field(default=30.0, gt=0)
+    aip_service_url: str | None = None
+    aip_timeout_seconds: float = Field(default=180.0, gt=0)
     max_upload_size_mb: int = Field(default=25, ge=1)
+
+    @property
+    def aip_enabled(self) -> bool:
+        return bool(self.aip_service_url and self.aip_service_url.strip())
+
+    @field_validator("aip_service_url", mode="before")
+    @classmethod
+    def _empty_aip_url_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @property
     def cors_origin_list(self) -> list[str]:
