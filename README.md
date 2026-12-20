@@ -56,22 +56,24 @@ Uçları yalnızca `company_admin` ve `hr` rolleri kullanabilir. `operator` ve `
 
 | Uç | Açıklama |
 | --- | --- |
-| `POST /calls` | `multipart/form-data`: `audio` (MP3 veya WAV, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu döner. |
+| `POST /calls` | `multipart/form-data`: `audio` (MP3 veya WAV, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu ve üretilen `correlation_id` değerini döner. |
 | `GET /calls/{call_id}` | Çağrının güncel aşaması. |
+| `GET /calls/correlation/{correlation_id}` | Aynı durum, korelasyon kimliğiyle. Bilinmeyen id `404`. |
+| `POST /calls/{call_id}/evaluation` | AIP gelene kadar değerlendirme saplaması: `transcribed` → `evaluating` → `evaluation_complete`. |
 | `GET /calls/{call_id}/transcript` | Transkript hazırsa `200`, hazır değilse veya başarısız olduysa `409`. |
 
-Durum yanıtı: `call_id`, `correlation_id`, `original_filename`, `stage`, `is_terminal`, `error_message`, `uploaded_at`, `updated_at`.
+Durum yanıtı: `call_id`, `correlation_id`, `original_filename`, `stage`, `is_terminal`, `error_message`, `uploaded_at`, `updated_at`. Sözleşme: [docs/correlation-id.md](docs/correlation-id.md).
 
-| `stage` | STT `processing_status` | Son durum mu? |
+| `stage` | Ne zaman | Son durum mu? |
 | --- | --- | --- |
-| `uploaded` | `pending` | Hayır |
-| `transcribing` | `processing` | Hayır |
-| `transcribed` | `completed` | Evet |
-| `failed` | `failed` | Evet; `error_message` doludur |
+| `uploaded` | STT `pending` | Hayır |
+| `transcribing` | STT `processing` | Hayır |
+| `transcribed` | STT `completed`, değerlendirme başlamadı | Hayır |
+| `evaluating` | Değerlendirme saplaması başladı | Hayır |
+| `evaluation_complete` | Değerlendirme saplaması bitti | Evet |
+| `failed` | STT veya değerlendirme başarısız | Evet; `error_message` doludur |
 
-Aşama adları SCRUM-80'deki durum sözleşmesiyle uyumludur; `evaluating` ve `evaluation_complete` aşamaları AIP değerlendirmesi bağlandığında eklenecektir.
-
-`correlation_id`, STT'ye hem `X-Correlation-ID` başlığında hem de `correlation_id` form alanında gönderilir ve Admin Service loglarına yazılır. STT Service bu alanı SCRUM-80 ile saklamaya başlayana kadar yok sayar.
+`correlation_id`, STT'ye hem `X-Correlation-ID` başlığında hem de `correlation_id` form alanında gönderilir. STT bu değeri çağrı kaydında saklar ve `GET` yanıtlarında geri verir. Admin log satırlarında `correlation_id=` alanı vardır.
 
 STT'nin doğrulama hataları (`413`, `415`, `422`) aynı durum koduyla ve ayrıntıyla Panel'e iletilir; bu durumda çağrı kaydı oluşmaz. STT Service'e ulaşılamazsa `502` döner.
 

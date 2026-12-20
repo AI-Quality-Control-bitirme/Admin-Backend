@@ -19,6 +19,7 @@ from app.schemas.call import (
     CallStatusRead,
     CallTranscriptRead,
     CallUploadMetadata,
+    EvaluationPhase,
     SpeakerCorrectionsUpdate,
 )
 from app.services.errors import (
@@ -97,10 +98,10 @@ class CallService:
         )
         if response.status_code != 201:
             logger.info(
-                "STT rejected upload %s with HTTP %s (correlation_id=%s)",
+                "STT rejected upload %s with HTTP %s",
                 filename,
                 response.status_code,
-                correlation_id,
+                extra={"correlation_id": str(correlation_id)},
             )
             raise UpstreamRejectedError(response.status_code, _detail(response))
 
@@ -116,23 +117,91 @@ class CallService:
         self._session.commit()
         self._session.refresh(record)
         logger.info(
-            "Call %s uploaded by user %s (correlation_id=%s)",
+            "Call %s uploaded by user %s",
             record.call_id,
             actor.id,
-            correlation_id,
+            extra={"correlation_id": str(correlation_id)},
         )
         return self._status(record, call)
 
     def get_status(self, *, actor: User, call_id: uuid.UUID) -> CallStatusRead:
         record = self._get_record(actor, call_id)
-        response = self._stt.get_call(call_id, correlation_id=record.correlation_id)
+        return self._status_from_stt(record)
+
+    def get_status_by_correlation(
+        self, *, actor: User, correlation_id: uuid.UUID
+    ) -> CallStatusRead:
+        record = self._get_by_correlation(actor, correlation_id)
+        return self._status_from_stt(record)
+
+    def advance_evaluation(
+        self,
+        *,
+        actor: User,
+        call_id: uuid.UUID,
+        fail: bool = False,
+        error_message: str | None = None,
+    ) -> CallStatusRead:
+        """Move a transcribed call through the AIP stub: evaluating, then complete or failed.
+
+        No evaluation HTTP call is made. The same correlation_id is what that request
+        will carry once the AIP client exists.
+        """
+        record = self._get_record(actor, call_id)
+        call = self._fetch_call(record)
+        stt_stage = _stage(call.get("processing_status"))
+        if stt_stage is CallStage.FAILED:
+            raise ConflictError("Transcription failed; evaluation cannot start")
+        if stt_stage is not CallStage.TRANSCRIBED:
+            raise ConflictError("Transcription is not complete")
+
+        phase = record.evaluation_phase
+        if phase in (EvaluationPhase.COMPLETE.value, EvaluationPhase.FAILED.value):
+            return self._status(record, call)
+        if fail:
+            if not error_message:
+                raise ConflictError("A failed evaluation needs an error summary")
+            record.evaluation_phase = EvaluationPhase.FAILED.value
+            record.evaluation_error = error_message
+            outcome = "failed"
+        elif phase == EvaluationPhase.NONE.value:
+            record.evaluation_phase = EvaluationPhase.EVALUATING.value
+            outcome = "evaluating"
+        else:
+            record.evaluation_phase = EvaluationPhase.COMPLETE.value
+            record.evaluation_error = None
+            outcome = "evaluation_complete"
+        self._session.commit()
+        logger.info(
+            "Evaluation stub for call %s is %s",
+            record.call_id,
+            outcome,
+            extra={"correlation_id": str(record.correlation_id)},
+        )
+        return self._status(record, call)
+
+    def _status_from_stt(self, record: CallUpload) -> CallStatusRead:
+        call = self._fetch_call(record)
+        logger.info(
+            "Call %s status is %s",
+            record.call_id,
+            call.get("processing_status"),
+            extra={"correlation_id": str(record.correlation_id)},
+        )
+        return self._status(record, call)
+
+    def _fetch_call(self, record: CallUpload) -> dict[str, Any]:
+        response = self._stt.get_call(record.call_id, correlation_id=record.correlation_id)
         if response.status_code == 404:
             raise NotFoundError("Call is no longer available in the STT Service")
         if response.status_code != 200:
             raise UpstreamUnavailableError(
                 f"STT Service returned HTTP {response.status_code}"
             )
-        return self._status(record, response.json())
+        body = response.json()
+        if not isinstance(body, dict):
+            raise UpstreamUnavailableError("STT Service returned an unexpected call body")
+        return body
 
     def get_transcript(self, *, actor: User, call_id: uuid.UUID) -> CallTranscriptRead:
         record = self._get_record(actor, call_id)
@@ -228,16 +297,44 @@ class CallService:
             raise NotFoundError("Call not found")
         return record
 
+    def _get_by_correlation(self, actor: User, correlation_id: uuid.UUID) -> CallUpload:
+        company_id = self._require_company(actor)
+        record = self._session.scalar(
+            select(CallUpload).where(CallUpload.correlation_id == correlation_id)
+        )
+        if record is None or record.company_id != company_id:
+            raise NotFoundError("Call not found")
+        return record
+
     @staticmethod
     def _status(record: CallUpload, call: dict[str, Any]) -> CallStatusRead:
-        stage = _stage(call.get("processing_status"))
+        stt_stage = _stage(call.get("processing_status"))
+        stage = _pipeline_stage(stt_stage, record.evaluation_phase)
+        if stage is CallStage.FAILED and stt_stage is CallStage.FAILED:
+            error_message = _error_message(call, stage)
+        elif stage is CallStage.FAILED:
+            error_message = record.evaluation_error or "Evaluation failed"
+        else:
+            error_message = None
         return CallStatusRead(
             call_id=record.call_id,
             correlation_id=record.correlation_id,
             original_filename=record.original_filename,
             stage=stage,
             is_terminal=stage in TERMINAL_STAGES,
-            error_message=_error_message(call, stage),
+            error_message=error_message,
             uploaded_at=record.created_at,
             updated_at=call.get("updated_at"),
         )
+
+
+def _pipeline_stage(stt_stage: CallStage, phase: str) -> CallStage:
+    if stt_stage is CallStage.FAILED:
+        return CallStage.FAILED
+    if phase == EvaluationPhase.FAILED.value:
+        return CallStage.FAILED
+    if phase == EvaluationPhase.EVALUATING.value:
+        return CallStage.EVALUATING
+    if phase == EvaluationPhase.COMPLETE.value:
+        return CallStage.EVALUATION_COMPLETE
+    return stt_stage
