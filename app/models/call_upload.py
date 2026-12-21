@@ -1,3 +1,5 @@
+import hashlib
+import json
 import uuid
 from datetime import datetime
 
@@ -23,6 +25,10 @@ class CallUpload(Base):
     uploaded_by_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    representative_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    representative_name: Mapped[str | None] = mapped_column(String(120))
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
     corrected_transcription_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     speaker_corrections: Mapped[dict[str, str] | None] = mapped_column(JSON)
@@ -35,3 +41,19 @@ class CallUpload(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+def draft_version(draft: dict) -> str:
+    """Stable revision for optimistic concurrency during approval."""
+    return hashlib.sha256(json.dumps(draft, sort_keys=True).encode()).hexdigest()
+
+
+class PublishedCard(Base):
+    """A separately approved snapshot. Draft changes never become visible implicitly."""
+
+    __tablename__ = "published_cards"
+
+    call_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("call_uploads.call_id", ondelete="CASCADE"), primary_key=True)
+    approved_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    card: Mapped[dict] = mapped_column(JSON)

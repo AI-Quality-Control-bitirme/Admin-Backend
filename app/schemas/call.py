@@ -52,6 +52,8 @@ class CallUploadMetadata(BaseModel):
 class CallStatusRead(BaseModel):
     call_id: uuid.UUID
     correlation_id: uuid.UUID
+    representative_id: uuid.UUID | None = None
+    representative_name: str | None = None
     original_filename: str
     stage: CallStage
     is_terminal: bool
@@ -65,6 +67,8 @@ class CallListItem(BaseModel):
 
     call_id: uuid.UUID
     correlation_id: uuid.UUID
+    representative_id: uuid.UUID | None = None
+    representative_name: str | None = None
     original_filename: str
     uploaded_at: datetime
     evaluation_phase: EvaluationPhase

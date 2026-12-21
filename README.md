@@ -56,7 +56,7 @@ Uçları yalnızca `company_admin` ve `hr` rolleri kullanabilir. `operator` ve `
 
 | Uç | Açıklama |
 | --- | --- |
-| `POST /calls` | `multipart/form-data`: `audio` (MP3 veya WAV, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu ve üretilen `correlation_id` değerini döner. |
+| `POST /calls` | `multipart/form-data`: zorunlu `representative_id` (aktif Operator UUID) ve `audio` (MP3 veya WAV, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu ve üretilen `correlation_id` değerini döner. |
 | `GET /calls/{call_id}` | Çağrının güncel aşaması. |
 | `GET /calls/correlation/{correlation_id}` | Aynı durum, korelasyon kimliğiyle. Bilinmeyen id `404`. |
 | `POST /calls/{call_id}/evaluation` | AIP gelene kadar değerlendirme saplaması: `transcribed` → `evaluating` → `evaluation_complete`. |
@@ -110,3 +110,24 @@ Testler bellek içi SQLite kullanır, PostgreSQL gerektirmez. Çağrı uçların
 alembic revision --autogenerate -m "açıklama"
 alembic upgrade head
 ```
+
+## SCRUM-95, SCRUM-105, SCRUM-107
+
+Run `alembic upgrade head` before deploying both Admin services. Revision 010 leaves old calls unassigned.
+External clients must upgrade with the panel. Use the same bearer token for both requests.
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" "$BASE/representatives"
+curl -H "Authorization: Bearer $TOKEN" -F "representative_id=$OPERATOR_ID" -F "audio=@call.wav" "$BASE/calls"
+```
+
+Admin and HR may upload. Missing or malformed IDs return 422, unauthorized selections return 403.
+The 201 response includes `call_id`, `correlation_id`, `stage`, `representative_id` and `representative_name`.
+See /docs for tracking routes. The uploader remains a separate identity.
+
+Company admins create teams at POST /teams and assign HR or Operators via team_id on POST /users or PUT /users/{id}.
+HR is the existing team leader role. GET /teams/{id}/report uses current team membership.
+The Company Admin approves the reviewed draft once at POST /calls/{id}/evaluation/publish?version={version}
+using the version returned by GET /calls/{id}/evaluation/draft. Changed drafts require another review.
+GET /me/scorecards and GET /me/scorecards/{id} only expose that Operator's approved snapshots.
+Subsequent edits stay private. Full revision history and republishing belong to the separate publication workflow.

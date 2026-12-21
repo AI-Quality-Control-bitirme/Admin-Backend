@@ -1,10 +1,12 @@
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.auth import require_company_admin
 from app.api.deps import get_user_service
 from app.models.user import User
-from app.schemas.user import UserCreate, UserRead
-from app.services.errors import ConflictError, ForbiddenError
+from app.schemas.user import UserCreate, UserRead, UserUpdate
+from app.services.errors import ConflictError, ForbiddenError, NotFoundError
 from app.services.user_service import UserService
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -42,3 +44,20 @@ def list_users(
     except ForbiddenError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     return [UserRead.model_validate(user) for user in users]
+
+
+@router.put("/{user_id}", response_model=UserRead)
+def update_user(
+    user_id: uuid.UUID,
+    data: UserUpdate,
+    actor: User = Depends(require_company_admin),
+    service: UserService = Depends(get_user_service),
+) -> UserRead:
+    try:
+        return UserRead.model_validate(service.update_company_user(actor, user_id, data))
+    except NotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc

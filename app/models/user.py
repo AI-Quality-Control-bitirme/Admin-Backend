@@ -13,6 +13,7 @@ from sqlalchemy import (
     Index,
     String,
     Uuid,
+    UniqueConstraint,
     func,
     text,
 )
@@ -23,6 +24,15 @@ from app.models.enums import UserRole
 
 if TYPE_CHECKING:
     from app.models.company import Company
+
+
+class Team(Base):
+    __tablename__ = "teams"
+    __table_args__ = (UniqueConstraint("company_id", "name", name="uq_team_company_name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100))
 
 
 class User(Base):
@@ -48,6 +58,7 @@ class User(Base):
     company_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("companies.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    team_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"), index=True)
     email: Mapped[str] = mapped_column(String(254), nullable=False, unique=True)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
