@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.call_upload import CallUpload
+from app.models.call_upload import CallUpload, PublishedCard, draft_version
 from app.models.enums import UserRole
 from app.models.user import User
 from app.schemas.call import (
@@ -88,9 +88,16 @@ class CallService:
         filename: str,
         content_type: str,
         content: bytes,
+        representative_id: uuid.UUID,
         metadata: CallUploadMetadata,
     ) -> CallStatusRead:
         company_id = self._require_company(actor)
+        representative = self._session.scalar(select(User).where(
+            User.id == representative_id, User.company_id == company_id,
+            User.role == UserRole.OPERATOR, User.is_active.is_(True),
+        ))
+        if not representative:
+            raise ForbiddenError("Select an active representative in your company")
         correlation_id = uuid.uuid4()
         response = self._stt.upload_call(
             filename=filename,
@@ -114,6 +121,8 @@ class CallService:
             correlation_id=correlation_id,
             company_id=company_id,
             uploaded_by_id=actor.id,
+            representative_id=representative.id,
+            representative_name=representative.full_name,
             original_filename=filename[:255],
         )
         self._session.add(record)
@@ -138,7 +147,15 @@ class CallService:
         record = self._get_record(actor, call_id)
         if record.evaluation_phase != EvaluationPhase.COMPLETE.value or not record.evaluation_draft:
             raise ConflictError(record.evaluation_error or "Evaluation is not ready")
-        return record.evaluation_draft
+        return self._review_data(record)
+
+    def _review_data(self, record: CallUpload) -> dict:
+        draft = record.evaluation_draft or {}
+        return {
+            **draft,
+            "version": draft_version(draft),
+            "published": self._session.get(PublishedCard, record.call_id) is not None,
+        }
 
     def list_calls(self, *, actor: User) -> list[CallListItem]:
         company_id = self._require_company(actor)
@@ -353,7 +370,7 @@ class CallService:
         draft["manually_edited"] = True
         record.evaluation_draft = draft
         self._session.commit()
-        return draft
+        return self._review_data(record)
 
     def rerun_evaluation(self, *, actor: User, call_id: uuid.UUID) -> CallStatusRead:
         from app.core.config import get_settings
@@ -479,6 +496,8 @@ class CallService:
             call_id=record.call_id,
             correlation_id=record.correlation_id,
             original_filename=record.original_filename,
+            representative_id=record.representative_id,
+            representative_name=record.representative_name,
             stage=stage,
             is_terminal=stage in TERMINAL_STAGES,
             error_message=error_message,
@@ -499,6 +518,8 @@ class CallService:
             call_id=record.call_id,
             correlation_id=record.correlation_id,
             original_filename=record.original_filename,
+            representative_id=record.representative_id,
+            representative_name=record.representative_name,
             uploaded_at=record.created_at,
             evaluation_phase=EvaluationPhase(record.evaluation_phase),
             overall_score=float(score) if isinstance(score, (int, float)) else None,

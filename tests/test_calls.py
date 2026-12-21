@@ -126,10 +126,15 @@ def seed_users(db_session: Session, company_name: str = "Ege Mavi Otel") -> dict
         )
     }
     db_session.commit()
+    for user in users.values():
+        user.test_representative_id = users[UserRole.OPERATOR].id
     return users
 
 
 def upload(client: TestClient, filename: str = "call-001.mp3", content: bytes = MP3_BYTES, **data: str):
+    actor = app.dependency_overrides.get(get_current_user)
+    if actor:
+        data.setdefault("representative_id", str(actor().test_representative_id))
     return client.post(
         "/calls",
         files={"audio": (filename, content, "audio/mpeg")},
@@ -165,6 +170,8 @@ def test_upload_creates_call_with_correlation_id(
     assert record.correlation_id == correlation_id
     assert record.company_id == actor.company_id
     assert record.uploaded_by_id == actor.id
+    assert body["representative_id"] == str(actor.test_representative_id)
+    assert body["representative_name"] == "operator"
 
 
 def test_status_follows_stt_until_transcribed(

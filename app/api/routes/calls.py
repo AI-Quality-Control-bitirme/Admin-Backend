@@ -53,8 +53,12 @@ def _http_error(exc: Exception) -> HTTPException:
     "",
     response_model=CallStatusRead,
     status_code=status.HTTP_201_CREATED,
+    description="Panel and external clients use Bearer authentication and the same multipart form. "
+    "Use the returned call_id to track stage and correlation_id across services.",
     summary="Upload a call recording (MP3 or WAV) to the STT Service",
     responses={
+        401: {"description": "Missing or invalid bearer token"},
+        403: {"description": "Requires Company Admin or HR and an active Operator in the same company"},
         413: {"description": "File larger than MAX_UPLOAD_SIZE_MB"},
         415: {"description": "Unsupported or invalid audio file (reported by the STT Service)"},
         422: {"description": "Missing or empty file, or invalid metadata"},
@@ -62,6 +66,7 @@ def _http_error(exc: Exception) -> HTTPException:
     },
 )
 def upload_call(
+    representative_id: Annotated[uuid.UUID, Form(description="Active Operator ID from GET /representatives")],
     audio: Annotated[UploadFile, File(description="Call recording in MP3 or WAV format")],
     external_call_id: Annotated[str | None, Form()] = None,
     caller_number: Annotated[str | None, Form()] = None,
@@ -92,6 +97,7 @@ def upload_call(
     try:
         return service.upload(
             actor=actor,
+            representative_id=representative_id,
             filename=audio.filename or "recording.mp3",
             content_type=audio.content_type or "application/octet-stream",
             content=content,
