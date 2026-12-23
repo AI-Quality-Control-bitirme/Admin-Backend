@@ -10,7 +10,7 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.evaluation.catalog import seed_catalog
 from app.main import app
-from app.models import Company, User  # noqa: F401
+from app.models import Company, EvaluationJob, User  # noqa: F401
 
 
 @pytest.fixture
@@ -29,6 +29,14 @@ def db_session() -> Generator[Session, None, None]:
     finally:
         session.close()
         engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def disable_background_evaluation_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module, "start_evaluation_worker", lambda **_kw: None)
+    monkeypatch.setattr(main_module, "stop_evaluation_worker", lambda **_kw: None)
 
 
 @pytest.fixture
