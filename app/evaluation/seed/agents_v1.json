@@ -1,0 +1,89 @@
+[
+  {
+    "key": "communication",
+    "title": "İletişim",
+    "criterion_prefix": "COM",
+    "requires_company_data": false,
+    "is_ready": true,
+    "prompt": "# Communication Agent\n\nYou evaluate one recorded customer service call of an online travel agency (OTA) that sells hotel stays, for **COMMUNICATION** only.\n\n## Scope\nEvaluate how the representative communicates: greeting and introduction, politeness and clarity, and how the call is closed. Do NOT evaluate whether prices or terms are correct, whether procedure steps were followed, sales, or whether the request was resolved; other agents do that.\n\n## Inputs\n- The transcript: segments with segment_id, speaker and text.\n\n## Tools\nYou normally do not need any tools.",
+    "criteria": [
+      {
+        "criterion_id": "COM1",
+        "name": "Greeting",
+        "definition": "The representative greets the customer and introduces the company and themselves.",
+        "example_fail": "Answers with just 'Alo' or 'Evet?'.",
+        "weight": 1.0,
+        "mandatory": true
+      },
+      {
+        "criterion_id": "COM2",
+        "name": "Politeness and clarity",
+        "definition": "The representative is polite, clear and does not dismiss or interrupt the customer.",
+        "example_fail": "Short, dismissive answers such as 'Bilmiyorum, ben bakmıyorum.'",
+        "weight": 1.0,
+        "mandatory": true
+      },
+      {
+        "criterion_id": "COM3",
+        "name": "Closing",
+        "definition": "The representative closes the call properly: asks whether there is anything else, thanks the customer and says goodbye.",
+        "example_fail": "Ends the call with a single 'Tamam.'",
+        "weight": 1.0,
+        "mandatory": true
+      }
+    ]
+  },
+  {
+    "key": "product_knowledge",
+    "title": "Ürün ve fiyat",
+    "criterion_prefix": "PK",
+    "requires_company_data": true,
+    "is_ready": true,
+    "prompt": "# Product Knowledge Agent\n\nYou evaluate one recorded customer service call of an online travel agency (OTA) that sells hotel stays, for **PRODUCT KNOWLEDGE** only.\n\n## Scope\nCheck whether everything the representative says about prices, totals, availability, room features, breakfast, cancellation and modification terms matches the company data. Check every number the representative states. Do NOT evaluate greeting, politeness, procedure steps, sales or resolution; other agents do that.\n\n## Inputs\n- The transcript: segments with segment_id, speaker and text.\n- A \"Company data\" section, when one is given: the call type, the matched products, the stay dates and the lookups the precheck made. Each lookup has a `tool`, its `args` and a `status`; only lookups with status `ok` carry `data`.\n\n## Using the company data\nThis section replaces the common rule about missing company data for this agent. One statement you cannot check never cancels a wrong price or term you can check.\n- If a statement needs company data that is missing, or whose lookup status is `failed` or `skipped`, do not judge that statement. If nothing the representative said for a criterion can be checked, score that criterion null and say so in the reason.\n- Lookups under `extra_lookups` were made for other dates or products than the final stay. Use each one only for the dates and product in its own `args`.\n\n## Tools\nYou have no tools. Use only the company data section.",
+    "criteria": [
+      {
+        "criterion_id": "PK1",
+        "name": "Price and availability",
+        "definition": "Prices, totals and availability stated by the representative match the company data for the requested dates and product.",
+        "example_fail": "Quotes the weekday price for a Saturday night.",
+        "weight": 1.0,
+        "mandatory": false
+      },
+      {
+        "criterion_id": "PK2",
+        "name": "Rate plan terms",
+        "definition": "Room features, board type, cancellation and modification terms stated by the representative match the company data for the product.",
+        "example_fail": "Says a non-refundable booking can be cancelled for free.",
+        "weight": 1.0,
+        "mandatory": false
+      }
+    ]
+  },
+  {
+    "key": "procedure",
+    "title": "Prosedür",
+    "criterion_prefix": "PRC",
+    "requires_company_data": false,
+    "is_ready": false,
+    "prompt": "Bu ajan yalnızca zorunlu prosedür adımlarının izlenip izlenmediğini değerlendirir.\nŞirketin prosedür listesindeki adımlar görüşmede geçmelidir. Atlanan zorunlu adımı gerekçede yaz.\nFiyat doğruluğu ve üslup bu ajanın konusu değildir.",
+    "criteria": []
+  },
+  {
+    "key": "sales",
+    "title": "Satış",
+    "criterion_prefix": "SAL",
+    "requires_company_data": false,
+    "is_ready": false,
+    "prompt": "Bu ajan yalnızca satış davranışını değerlendirir: ihtiyaç sorma, uygun alternatifi önerme ve kararı zorlamadan netleştirme.\nMüşterinin istemediği ürünü ısrarla dayatmak puanı düşürür.\nKarşılama üslubu ve fiyatın doğruluğu bu ajanın konusu değildir.",
+    "criteria": []
+  },
+  {
+    "key": "problem_resolution",
+    "title": "Çözüm",
+    "criterion_prefix": "RES",
+    "requires_company_data": false,
+    "is_ready": false,
+    "prompt": "Bu ajan yalnızca talebin çözülüp çözülmediğini değerlendirir.\nMüşterinin sorduğu şey yanıtlandı mı, eksik kaldıysa ne kaldı, sonraki adım söylendi mi.\nÇözüm görüşmede yoksa bunu gerekçede yaz. Üslup ve fiyat doğruluğu bu ajanın konusu değildir.",
+    "criteria": []
+  }
+]

@@ -1,18 +1,17 @@
-import uuid
-
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.auth import require_company_admin, require_roles, require_super_admin
-from app.api.deps import get_evaluation_service
+from app.api.deps import get_agent_catalog_service, get_evaluation_service
 from app.models.enums import UserRole
 from app.models.user import User
 from app.schemas.evaluation import (
     CatalogRead,
     EvaluationRead,
     EvaluationWrite,
-    HotelEndpointRead,
-    HotelEndpointWrite,
+    SharedAgentRead,
+    SharedAgentWrite,
 )
+from app.services.agent_catalog_service import AgentCatalogService
 from app.services.errors import InvalidInputError, NotFoundError
 from app.services.evaluation_service import EvaluationService
 
@@ -29,29 +28,28 @@ def get_catalog(
     return service.catalog()
 
 
-@router.get("/companies/{company_id}/hotel", response_model=HotelEndpointRead)
-def get_hotel_endpoint(
-    company_id: uuid.UUID,
+@router.get("/evaluation/agents", response_model=list[SharedAgentRead])
+def list_shared_agents(
     _: User = Depends(require_super_admin),
-    service: EvaluationService = Depends(get_evaluation_service),
-) -> HotelEndpointRead:
-    try:
-        return service.get_hotel(company_id)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    service: AgentCatalogService = Depends(get_agent_catalog_service),
+) -> list[SharedAgentRead]:
+    return service.list_agents()
 
 
-@router.put("/companies/{company_id}/hotel", response_model=HotelEndpointRead)
-def put_hotel_endpoint(
-    company_id: uuid.UUID,
-    data: HotelEndpointWrite,
-    _: User = Depends(require_super_admin),
-    service: EvaluationService = Depends(get_evaluation_service),
-) -> HotelEndpointRead:
+@router.put("/evaluation/agents/{key}", response_model=SharedAgentRead)
+def put_shared_agent(
+    key: str,
+    data: SharedAgentWrite,
+    actor: User = Depends(require_super_admin),
+    service: AgentCatalogService = Depends(get_agent_catalog_service),
+) -> SharedAgentRead:
+    """Change an agent for every company that uses it."""
     try:
-        return service.set_hotel(company_id, data)
+        return service.update_agent(key, data, actor)
     except NotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except InvalidInputError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.get("/companies/me/evaluation", response_model=EvaluationRead)

@@ -96,6 +96,25 @@ yanıtını okur. `segments` içindeki `start` ve `end` saniye cinsindendir ve
 AIP şemasına uygundur. Transkript değişirse eski düzeltmeler uygulanmaz ve
 eski transkript kimliğiyle kaydetme isteği `409` döner.
 
+## Ajan ayarları (SCRUM-96)
+
+Bütün değerlendirme ayarları bu servisin veritabanındadır. `catalog_agents` ortak (kök) ajanı, `company_agent_bindings` şirketin ajanını tutar. Şirket satırı kopya değildir; yalnızca ortak ajandan farkları saklar, bu yüzden ortak bir düzeltme şirketin değiştirmediği her alana yansır.
+
+| Uç | Rol | Açıklama |
+| --- | --- | --- |
+| `GET /evaluation/agents`, `PUT /evaluation/agents/{key}` | `super_admin` | Ortak prompt, kriterler ve `is_ready`. Listede olmayan kriter silinir. |
+| `GET /evaluation/catalog` | `super_admin`, `company_admin` | Ajan ve tool adları. Prompt içermez. |
+| `GET`, `PUT /companies/me/evaluation` | `company_admin` | Kendi şirketinin kriterleri, ağırlıkları, çağrı türleri, kuralları ve toolları. Gönderilmeyen `criteria` ve `call_types` değişmez. |
+| `GET /internal/companies/{company_id}/evaluation-config` | AIP Service | Birleştirilmiş ayarlar. `X-Service-Token` başlığı ister. |
+
+- **Ajanlar:** beş ortak ajan da hazır gelir. Prosedür, satış ve problem çözme ajanlarının promptunu ve kriterlerini migration `014` ekler (SCRUM-98). Süper adminin daha önce düzenlediği ajana dokunmaz.
+- **Toollar:** `get_product`, `get_availability`, `get_hotel` (otel olanakları, SCRUM-97) ve `get_procedure`. Yeni tool eklemek için AIP Service, `READY_TOOLS` ve `ToolKey` birlikte değişir.
+- **Kimlikler:** kriter kimliğini servis verir. Ortak kriterler 1–100, şirket kriterleri 101'den başlar.
+- **Tool adresi:** şirket, acentenin API adresini tool tanımında girer. Adreste değerin yeri süslü parantezle gösterilir: `https://acente.example/v1/products/{product_id}`. Aynı toolun adresi şirketin bütün ajanlarında aynıdır.
+- **Sürüm:** `config_version` ayarların SHA-256 özetidir. AIP'ye verilen her farklı sürüm `evaluation_config_snapshots` tablosunda saklanır; taslak skor kartı da bu değeri taşır.
+- **Token:** `SERVICE_TOKEN` en az 32 karakterdir ve AIP Service ile aynı olmalıdır. Boşsa `/internal` uçları `503` döner. Bu servis de AIP Service'e aynı token'ı ve çağrının `X-Correlation-ID` değerini gönderir (SCRUM-113).
+- **Puan:** elle düzeltilen kartın genel puanı kriter ağırlıklarıyla hesaplanır. Ağırlığı olmayan eski taslaklarda ağırlık 1 sayılır.
+
 ## Testler
 
 ```sh

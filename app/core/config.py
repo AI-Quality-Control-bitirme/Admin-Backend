@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     stt_timeout_seconds: float = Field(default=30.0, gt=0)
     aip_service_url: str | None = None
     aip_timeout_seconds: float = Field(default=180.0, gt=0)
+    # Shared secret with the AI Evaluation Service, for the requests in both directions.
+    service_token: SecretStr | None = Field(default=None, min_length=32)
     max_upload_size_mb: int = Field(default=25, ge=1)
 
     @property
@@ -45,6 +47,11 @@ class Settings(BaseSettings):
     @field_validator("aip_service_url", mode="before")
     @classmethod
     def _empty_aip_url_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("service_token", mode="before")
+    @classmethod
+    def _empty_token_is_unset(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
 
     @property

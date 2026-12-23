@@ -1,10 +1,11 @@
 """Bearer-token authentication and role-guard dependencies."""
 
+import hmac
 import uuid
 from collections.abc import Callable
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -93,3 +94,19 @@ def require_company_admin(
 
 
 require_super_admin = require_roles(UserRole.SUPER_ADMIN)
+
+
+def require_service_token(
+    x_service_token: str | None = Header(default=None),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    """Service-to-service check. Without a configured token the endpoint stays closed."""
+    if settings.service_token is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="SERVICE_TOKEN is not configured",
+        )
+    # Compared as bytes: compare_digest refuses non-ASCII text.
+    expected = settings.service_token.get_secret_value().encode()
+    if not hmac.compare_digest((x_service_token or "").encode(), expected):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid service token")
