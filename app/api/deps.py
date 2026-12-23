@@ -36,7 +36,12 @@ def get_company_service(
 def get_stt_client(
     settings: Settings = Depends(get_settings),
 ) -> Generator[SttClient, None, None]:
-    client = SttClient(settings.stt_service_url, timeout=settings.stt_timeout_seconds)
+    admin_key = settings.stt_admin_api_key.get_secret_value().strip()
+    client = SttClient(
+        settings.stt_service_url,
+        timeout=settings.stt_timeout_seconds,
+        admin_api_key=admin_key or None,
+    )
     try:
         yield client
     finally:
