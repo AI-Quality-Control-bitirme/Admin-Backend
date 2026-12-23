@@ -1,9 +1,9 @@
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 
 class CallStage(str, enum.Enum):
@@ -44,6 +44,15 @@ class CallUploadMetadata(BaseModel):
     external_call_id: str | None = Field(default=None, max_length=255)
     caller_number: str | None = Field(default=None, max_length=64)
     callee_number: str | None = Field(default=None, max_length=64)
+    call_date: date | None = None
+
+    @field_validator("call_date")
+    @classmethod
+    def _not_in_the_future(cls, value: date | None) -> date | None:
+        # One day of margin: the local date can be ahead of UTC.
+        if value and value > datetime.now(timezone.utc).date() + timedelta(days=1):
+            raise ValueError("The call date is in the future")
+        return value
 
 
 class CallStatusRead(BaseModel):
@@ -52,12 +61,24 @@ class CallStatusRead(BaseModel):
     representative_id: uuid.UUID | None = None
     representative_name: str | None = None
     product_id: str | None = None
+    call_date: date | None = None
     original_filename: str
     stage: CallStage
     is_terminal: bool
     error_message: str | None
+    # The AI provider refuses more requests for now, so the evaluation takes longer.
+    waiting_for_llm_limit: bool = False
     uploaded_at: datetime
     updated_at: datetime | None
+
+
+class EvaluationVersionRead(BaseModel):
+    number: int
+    score: float | None
+    created_at: datetime
+    edited: bool
+    current: bool
+    published: bool
 
 
 class CallListItem(BaseModel):
@@ -72,6 +93,8 @@ class CallListItem(BaseModel):
     uploaded_at: datetime
     evaluation_phase: EvaluationPhase
     overall_score: float | None = None
+    # What the representative and the reports show. Null until the card is published.
+    published_score: float | None = None
     call_type: str | None = None
     scorecard_ready: bool
     error_message: str | None = None
@@ -125,6 +148,8 @@ class TranscriptEditsUpdate(BaseModel):
 
     transcription_id: uuid.UUID
     segments: list[TranscriptSegmentEdit] = Field(min_length=1)
+    # The evaluation version the person was looking at.
+    version_number: int | None = None
 
 
 class CriterionScoreEdit(BaseModel):
@@ -146,6 +171,8 @@ class EvaluationDraftUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     agents: list[AgentScoreEdit] = Field(min_length=1)
+    # The evaluation version the person was looking at.
+    version_number: int | None = None
 
 
 class CallTranscriptRead(BaseModel):

@@ -49,3 +49,14 @@ class AipClient:
         if not isinstance(body, dict):
             raise UpstreamUnavailableError("AIP Service returned an unexpected body")
         return body
+
+    def is_waiting_for_llm_limit(self, call_id: str, *, correlation_id: uuid.UUID) -> bool:
+        """Only a hint for the Panel, so any problem counts as "not waiting"."""
+        try:
+            response = self._client.get(
+                f"/evaluations/{call_id}/progress", headers={CORRELATION_HEADER: str(correlation_id)}
+            )
+            body = response.json() if response.status_code == 200 else None
+        except (httpx.RequestError, ValueError):
+            return False
+        return isinstance(body, dict) and body.get("waiting_for_llm_limit") is True

@@ -2,12 +2,13 @@
 
 import math
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.auth import require_company_admin, require_roles
+from app.api.auth import require_roles
 from app.db.session import get_db
 from app.models.call_upload import CallUpload, PublishedCard, draft_version
 from app.models.enums import UserRole
@@ -17,10 +18,12 @@ from app.schemas.call import EvaluationPhase
 router = APIRouter(tags=["published scorecards"])
 operator = require_roles(UserRole.OPERATOR)
 leader = require_roles(UserRole.HR)
+# HR is the quality analyst, who accepts and publishes a review (SoW UC10).
+publisher = require_roles(UserRole.COMPANY_ADMIN, UserRole.HR)
 
 
 @router.post("/calls/{call_id}/evaluation/publish", status_code=201)
-def publish(call_id: uuid.UUID, version: str, actor: User = Depends(require_company_admin), db: Session = Depends(get_db)):
+def publish(call_id: uuid.UUID, version: str, actor: User = Depends(publisher), db: Session = Depends(get_db)):
     call = db.scalar(select(CallUpload).where(
         CallUpload.call_id == call_id, CallUpload.company_id == actor.company_id
     ).with_for_update())
@@ -31,11 +34,18 @@ def publish(call_id: uuid.UUID, version: str, actor: User = Depends(require_comp
     if (not call.representative_id or call.evaluation_phase != EvaluationPhase.COMPLETE.value
             or type(score) not in (int, float) or not math.isfinite(score)):
         raise HTTPException(409, "A completed, scored call with a representative is required")
-    if db.get(PublishedCard, call_id):
-        raise HTTPException(409, "Already published")
     if version != draft_version(draft):
         raise HTTPException(409, "Draft changed. Reload and review the latest evaluation.")
-    db.add(PublishedCard(call_id=call_id, approved_by=actor.id, card=draft))
+    published = db.get(PublishedCard, call_id)
+    if published and draft_version(published.card) == version:
+        raise HTTPException(409, "Already published")
+    # One row per call: a correction replaces the card, so reports count the call once.
+    published = published or PublishedCard(call_id=call_id)
+    published.approved_by = actor.id
+    published.published_at = datetime.now(timezone.utc)
+    published.card = draft
+    published.version_number = call.current_version
+    db.add(published)
     db.commit()
     return {"call_id": call_id, "published": True}
 

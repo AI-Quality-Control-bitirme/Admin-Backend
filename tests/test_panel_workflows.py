@@ -88,8 +88,8 @@ def test_reports_exclude_drafts_other_operators_and_other_teams(client, db_sessi
         version = client.get(f"/calls/{key}/evaluation/draft").json()["version"]
         return f"/calls/{key}/evaluation/publish?version={version}"
 
-    with acting_as(hr):
-        assert client.post(publish(calls[0])).status_code == 403
+    with acting_as(rep):
+        assert client.post(f"/calls/{calls[0]}/evaluation/publish?version=x").status_code == 403
     with acting_as(admin):
         assert client.post(f"/calls/{calls[0]}/evaluation/publish?version=old").status_code == 409
         for key in calls[:3]:

@@ -59,6 +59,9 @@ Uçları yalnızca `company_admin` ve `hr` rolleri kullanabilir. `operator` ve `
 | `POST /calls` | `multipart/form-data`: zorunlu `representative_id` (aktif Operator UUID) ve `audio` (MP3 veya WAV, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu ve üretilen `correlation_id` değerini döner. |
 | `GET /calls/{call_id}` | Çağrının güncel aşaması. |
 | `GET /calls/correlation/{correlation_id}` | Aynı durum, korelasyon kimliğiyle. Bilinmeyen id `404`. |
+| `GET /calls/{call_id}/evaluation/versions` | Çağrının bütün değerlendirmelerini yeniden eskiye listeler. |
+| `GET /calls/{call_id}/evaluation/versions/{number}` | Bir versiyonu taslak skor kartı biçiminde döndürür. |
+| `POST /calls/{call_id}/evaluation/versions/{number}/use` | Eski bir versiyonu puanları, transkripti ve tool kayıtlarıyla güncel yapar. Değerlendirme sürerken `409` döner. |
 | `POST /calls/{call_id}/evaluation/rerun` | Transkriptten değerlendirmeyi yeniden kuyruğa alır (`AIP_SERVICE_URL` gerekir). |
 | `GET /calls/{call_id}/transcript` | Transkript hazırsa `200`, hazır değilse veya başarısız olduysa `409`. |
 
@@ -81,7 +84,7 @@ STT'nin doğrulama hataları (`413`, `415`, `422`) aynı durum koduyla ve ayrın
 
 Önce `alembic upgrade head` çalıştırın. HR (kalite analisti), kendi şirketine
 ait bir çağrının rollerini `PATCH /calls/{call_id}/transcript/speakers` ile
-düzeltebilir. Company Admin transkripti okuyabilir.
+düzeltebilir. Company Admin de aynısını yapabilir.
 
 ```json
 {
@@ -95,6 +98,14 @@ kullanması gereken tüketiciler Admin'deki `GET /calls/{call_id}/transcript`
 yanıtını okur. `segments` içindeki `start` ve `end` saniye cinsindendir ve
 AIP şemasına uygundur. Transkript değişirse eski düzeltmeler uygulanmaz ve
 eski transkript kimliğiyle kaydetme isteği `409` döner.
+
+## Değerlendirme kuyruğu (SCRUM-102)
+
+Yüklenen her çağrı için `evaluation_jobs` tablosuna `waiting` durumunda bir iş yazılır. Arka plandaki worker transkript hazır olunca değerlendirmeyi başlatır; durum ekranının açık olması gerekmez. Bir iş en fazla 3 kez denenir, denemeler arasında 15 ve 60 saniye beklenir. Servis değerlendirme sırasında kapanırsa iş açılışta kuyruğa döner, hakkı bittiyse `failed` olur. İşi olmayan eski çağrılar kendiliğinden değerlendirilmez. Bu düzen tek bir Admin süreci içindir.
+
+- **Versiyonlar:** Her değerlendirme `evaluation_versions` tablosunda ayrı bir versiyondur; yeniden değerlendirme eskisini silmez. Elle yapılan düzeltmeler güncel versiyona yazılır, AI'ın kendi sonucu `ai_result` alanında değişmeden kalır. Yeniden değerlendirme hata verirse önceki versiyon güncel kalır ve hata `error_message` ile döner.
+- **Çağrı tarihi:** `POST /calls` isteğe bağlı `call_date` (`YYYY-MM-DD`) alır ve AIP'ye iletir. STT Service'e gönderilmez.
+- **İstek sınırı:** AI sağlayıcısının sınırı dolduğunda `GET /calls/{call_id}` yanıtında `waiting_for_llm_limit` `true` olur.
 
 ## Ajan ayarları (SCRUM-96)
 
@@ -146,10 +157,12 @@ See /docs for tracking routes. The uploader remains a separate identity.
 
 Company admins create teams at POST /teams and assign HR or Operators via team_id on POST /users or PUT /users/{id}.
 HR is the existing team leader role. GET /teams/{id}/report uses current team membership.
-The Company Admin approves the reviewed draft once at POST /calls/{id}/evaluation/publish?version={version}
+HR (the quality analyst) or the Company Admin approves the reviewed draft at POST /calls/{id}/evaluation/publish?version={version}
 using the version returned by GET /calls/{id}/evaluation/draft. Changed drafts require another review.
 GET /me/scorecards and GET /me/scorecards/{id} only expose that Operator's approved snapshots.
-Subsequent edits stay private. Full revision history and republishing belong to the separate publication workflow.
+Later edits stay private until they are published in the same way; the new card then replaces the old one, so a call
+counts once. Publishing the same content again returns 409. `published_score` in GET /calls and in the draft is what the
+representative sees, and `unpublished_changes` in the draft says that it differs.
 
 ## SCRUM-101 · Parola kurtarma
 
