@@ -22,6 +22,7 @@ def create_access_token(
     secret: str,
     issuer: str,
     ttl_seconds: int,
+    session_version: int,
 ) -> str:
     issued_at = datetime.now(timezone.utc)
     payload = {
@@ -29,6 +30,7 @@ def create_access_token(
         "role": role,
         "company_id": str(company_id) if company_id else None,
         "iss": issuer,
+        "sv": session_version,
         "iat": issued_at,
         "exp": issued_at + timedelta(seconds=ttl_seconds),
     }

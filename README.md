@@ -131,3 +131,16 @@ The Company Admin approves the reviewed draft once at POST /calls/{id}/evaluatio
 using the version returned by GET /calls/{id}/evaluation/draft. Changed drafts require another review.
 GET /me/scorecards and GET /me/scorecards/{id} only expose that Operator's approved snapshots.
 Subsequent edits stay private. Full revision history and republishing belong to the separate publication workflow.
+
+## SCRUM-101 · Parola kurtarma
+
+`alembic upgrade head` ile 011 migration'ını uygulayın. `PANEL_URL` güvenilir panel adresidir.
+Üretimde HTTPS, benzersiz bir JWT_SECRET, doğrulanmış SMTP_FROM, SMTP_HOST, SMTP_PORT,
+SMTP_STARTTLS=true ve gerektiğinde SMTP_USERNAME ile SMTP_PASSWORD kullanın.
+Yerel geliştirmede Compose içindeki Mailpit kutusu http://localhost:8025 adresindedir.
+Backend'i Docker dışında çalıştırıyorsanız SMTP portunu ayrıca yalnızca localhost'a açın.
+
+- `POST /auth/forgot-password` gövdesi `{"email":"user@example.com"}`. Geçerli e-posta biçiminde her istek 202 döner. Hesap kontrolü ve SMTP gönderimi yanıt sonrasında çalışır. Bu yanıt teslim garantisi vermez.
+- Etkin hesap başına dakikada en fazla bir bağlantı oluşturulur. Yeni bağlantı öncekini geçersiz kılar. Veritabanında yalnızca anahtarın SHA-256 özeti ve 15 dakikalık son kullanım zamanı tutulur. Üretimde ayrıca giriş katmanında IP bazlı hız sınırı uygulayın.
+- `POST /auth/reset-password` gövdesi `{"token":"…","new_password":"…"}`. Tek kullanımlık anahtar ve parola aynı işlemde güncellenir. Önceki oturumlar geçersiz olur. Geçersiz veya süresi dolmuş bağlantı 400 döner.
+- `GET /auth/session` Bearer oturumunu doğrular ve güncel kullanıcı ile şirket adını döner. Eski JWT'ler ilk parola değişimine kadar sürüm 0 sayılır.

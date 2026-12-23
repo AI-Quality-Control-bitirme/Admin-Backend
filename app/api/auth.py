@@ -49,6 +49,7 @@ def get_current_user(
     expected_company_id = str(user.company_id) if user and user.company_id else None
     if (
         user is None
+        or payload.get("sv", 0) != user.session_version
         or payload.get("role") != user.role.value
         or payload.get("company_id") != expected_company_id
     ):
