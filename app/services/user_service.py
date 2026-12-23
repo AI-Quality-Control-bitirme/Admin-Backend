@@ -65,6 +65,10 @@ class UserService:
         if actor.role != UserRole.COMPANY_ADMIN or user.role not in ALLOWED_MANAGED_ROLES or data.role not in ALLOWED_MANAGED_ROLES:
             raise ForbiddenError("Only HR and Operator accounts can be managed")
         self._check_team(actor, data.team_id)
+        if user.email != data.email or not data.is_active:
+            user.reset_digest = None
+            user.reset_expires_at = None
+            user.session_version += 1
         user.full_name, user.email = data.full_name, data.email
         user.role, user.team_id, user.is_active = data.role, data.team_id, data.is_active
         try:

@@ -29,6 +29,14 @@ class Settings(BaseSettings):
         default="admin-service-development-secret-change-me",
         min_length=32,
     )
+    panel_url: str = "http://localhost:5173"
+    smtp_host: str = "localhost"
+    smtp_port: int = Field(default=1025, ge=1, le=65535)
+    smtp_from: str = "panel@example.test"
+    smtp_starttls: bool = True
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+
     jwt_issuer: str = "admin-service"
     jwt_ttl_seconds: int = Field(default=28800, ge=300, le=604800)
 
