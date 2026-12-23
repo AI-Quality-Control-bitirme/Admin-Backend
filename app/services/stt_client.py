@@ -11,6 +11,7 @@ from app.services.errors import UpstreamUnavailableError
 logger = logging.getLogger(__name__)
 
 CORRELATION_HEADER = "X-Correlation-ID"
+ADMIN_API_KEY_HEADER = "X-Admin-Api-Key"
 
 
 class SttClient:
@@ -19,8 +20,10 @@ class SttClient:
         base_url: str,
         *,
         timeout: float,
+        admin_api_key: str | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        self._admin_api_key = (admin_api_key or "").strip() or None
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"), timeout=timeout, transport=transport
         )
@@ -36,9 +39,15 @@ class SttClient:
         correlation_id: uuid.UUID | None = None,
         **kwargs: Any,
     ) -> httpx.Response:
-        headers = {CORRELATION_HEADER: str(correlation_id)} if correlation_id else None
+        headers: dict[str, str] = {}
+        if correlation_id:
+            headers[CORRELATION_HEADER] = str(correlation_id)
+        if self._admin_api_key:
+            headers[ADMIN_API_KEY_HEADER] = self._admin_api_key
         try:
-            response = self._client.request(method, path, headers=headers, **kwargs)
+            response = self._client.request(
+                method, path, headers=headers or None, **kwargs
+            )
         except httpx.HTTPError as exc:
             logger.error(
                 "STT Service request %s %s failed: %s",

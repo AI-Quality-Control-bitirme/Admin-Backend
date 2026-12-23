@@ -50,9 +50,11 @@ def set_stt_transport_for_tests(transport: httpx.BaseTransport | None) -> None:
 
 
 def _build_stt(settings: Settings) -> SttClient:
+    admin_key = settings.stt_admin_api_key.get_secret_value().strip()
     return SttClient(
         settings.stt_service_url,
         timeout=settings.stt_timeout_seconds,
+        admin_api_key=admin_key or None,
         transport=_stt_transport,
     )
 
