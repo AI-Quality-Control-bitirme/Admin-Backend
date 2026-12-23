@@ -100,6 +100,7 @@ def test_managers_can_edit_transcript_and_scores(client, db_session, stt, role):
     assert draft["agents"][0]["criteria"][0]["score"] == 5
     assert draft["manually_edited"] is True
     assert draft["transcript"]["segments"][0]["text"] == "Merhaba, Rezona Otel."
+    assert draft["transcript"]["segments"][0]["original_text"] == "Merhaba"
 
 
 def test_operator_cannot_edit_scorecard(client, db_session, stt):
