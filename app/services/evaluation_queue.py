@@ -21,6 +21,7 @@ from app.services.aip_client import AipClient
 from app.services.call_service import CallService
 from app.services.errors import UpstreamRejectedError, UpstreamUnavailableError
 from app.services.stt_client import SttClient
+from app.services.tool_log import replace_tool_logs
 
 if TYPE_CHECKING:
     import httpx
@@ -124,6 +125,7 @@ def _evaluation_payload(record: CallUpload, transcript) -> dict:
     return {
         "company_id": str(record.company_id),
         "correlation_id": str(record.correlation_id),
+        "product_id": record.product_id,
         "transcript": {
             "call_id": str(record.call_id),
             "segments": [
@@ -138,6 +140,35 @@ def _evaluation_payload(record: CallUpload, transcript) -> dict:
             ],
         },
     }
+
+
+def _store_precheck_corrections(record: CallUpload, transcript, corrections) -> None:
+    """Keep automatic STT spelling fixes unless a person already edited that segment."""
+    if not isinstance(corrections, list) or not corrections:
+        return
+    current = {segment.segment_id: segment.text for segment in transcript.segments}
+    same_transcript = record.corrected_transcription_id == transcript.transcription_id
+    texts = dict(record.transcript_text_edits or {}) if same_transcript else {}
+    changed = False
+    for item in corrections:
+        if not isinstance(item, dict):
+            continue
+        segment_id = item.get("segment_id")
+        text = item.get("text")
+        if not isinstance(segment_id, str) or segment_id not in current:
+            continue
+        if not isinstance(text, str) or not text.strip():
+            continue
+        if segment_id in texts:
+            continue
+        cleaned = text.strip()
+        if cleaned == current[segment_id]:
+            continue
+        texts[segment_id] = cleaned
+        changed = True
+    if changed:
+        record.corrected_transcription_id = transcript.transcription_id
+        record.transcript_text_edits = texts
 
 
 def _attach_transcript_to_draft(draft: dict, transcript) -> dict:
@@ -177,6 +208,10 @@ def process_evaluation_job(session: Session, job: EvaluationJob, settings: Setti
             payload,
             correlation_id=record.correlation_id,
         )
+        tool_calls = draft.get("tool_calls") if isinstance(draft.get("tool_calls"), list) else []
+        draft["tool_calls"] = replace_tool_logs(session, record, tool_calls)
+        _store_precheck_corrections(record, transcript, draft.get("transcript_corrections"))
+        transcript = service.corrected_transcript(record)
         record.evaluation_draft = _attach_transcript_to_draft(draft, transcript)
         record.evaluation_phase = EvaluationPhase.COMPLETE.value
         record.evaluation_error = None

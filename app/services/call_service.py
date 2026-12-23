@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.call_upload import CallUpload, PublishedCard, draft_version
+from app.services.tool_log import tool_logs_for
 from app.models.enums import UserRole
 from app.models.user import User
 from app.schemas.call import (
@@ -123,6 +124,7 @@ class CallService:
             uploaded_by_id=actor.id,
             representative_id=representative.id,
             representative_name=representative.full_name,
+            product_id=metadata.product_id,
             original_filename=filename[:255],
         )
         self._session.add(record)
@@ -149,10 +151,20 @@ class CallService:
             raise ConflictError(record.evaluation_error or "Evaluation is not ready")
         return self._review_data(record)
 
+    def get_evaluation_tools(self, *, actor: User, call_id: uuid.UUID) -> dict:
+        record = self._get_record(actor, call_id)
+        if record.evaluation_phase != EvaluationPhase.COMPLETE.value or not record.evaluation_draft:
+            raise ConflictError(record.evaluation_error or "Evaluation is not ready")
+        stored = tool_logs_for(self._session, record.call_id)
+        draft_calls = (record.evaluation_draft or {}).get("tool_calls") or []
+        return {"call_id": str(record.call_id), "tool_calls": stored or draft_calls}
+
     def _review_data(self, record: CallUpload) -> dict:
         draft = record.evaluation_draft or {}
+        stored = tool_logs_for(self._session, record.call_id)
         return {
             **draft,
+            "tool_calls": stored or draft.get("tool_calls") or [],
             "version": draft_version(draft),
             "published": self._session.get(PublishedCard, record.call_id) is not None,
         }
@@ -458,6 +470,7 @@ class CallService:
             original_filename=record.original_filename,
             representative_id=record.representative_id,
             representative_name=record.representative_name,
+            product_id=record.product_id,
             stage=stage,
             is_terminal=stage in TERMINAL_STAGES,
             error_message=error_message,
@@ -484,6 +497,7 @@ class CallService:
             original_filename=record.original_filename,
             representative_id=record.representative_id,
             representative_name=record.representative_name,
+            product_id=record.product_id,
             uploaded_at=record.created_at,
             evaluation_phase=EvaluationPhase(record.evaluation_phase),
             overall_score=float(score) if isinstance(score, (int, float)) else None,

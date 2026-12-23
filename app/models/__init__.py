@@ -1,4 +1,4 @@
-from app.models.call_upload import CallUpload
+from app.models.call_upload import CallUpload, EvaluationToolLog
 from app.models.evaluation_job import EvaluationJob
 from app.models.catalog import CatalogAgent, EvaluationConfigSnapshot
 from app.models.company import Company
@@ -9,6 +9,7 @@ from app.models.user import User
 __all__ = [
     "CallUpload",
     "EvaluationJob",
+    "EvaluationToolLog",
     "CatalogAgent",
     "Company",
     "CompanyAgentBinding",
