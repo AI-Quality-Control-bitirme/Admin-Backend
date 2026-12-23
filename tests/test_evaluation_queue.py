@@ -38,6 +38,7 @@ class FakeAip:
         self.requests: list[httpx.Request] = []
         self.failures_remaining = 0
         self.down = False
+        self.body = DRAFT_BODY
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -46,7 +47,7 @@ class FakeAip:
         if self.failures_remaining > 0:
             self.failures_remaining -= 1
             return httpx.Response(503, text="AIP overloaded")
-        return httpx.Response(200, json=DRAFT_BODY)
+        return httpx.Response(200, json=self.body)
 
 
 @pytest.fixture
@@ -97,7 +98,7 @@ def test_transcript_ready_enqueues_once_and_dedups(
         call_id = client_with_aip.post(
             "/calls",
             files={"audio": ("call.mp3", MP3_BYTES, "audio/mpeg")},
-            data={"representative_id": str(actor.test_representative_id)},
+            data={"representative_id": str(actor.test_representative_id), "product_id": "IST-NYE"},
         ).json()["call_id"]
         _complete_stt(stt, call_id)
         first = client_with_aip.get(f"/calls/{call_id}").json()
@@ -121,7 +122,7 @@ def test_worker_completes_with_correlation_id_on_aip_request(
         body = client_with_aip.post(
             "/calls",
             files={"audio": ("call.mp3", MP3_BYTES, "audio/mpeg")},
-            data={"representative_id": str(actor.test_representative_id)},
+            data={"representative_id": str(actor.test_representative_id), "product_id": "IST-NYE"},
         ).json()
         call_id = body["call_id"]
         correlation_id = body["correlation_id"]
@@ -135,7 +136,9 @@ def test_worker_completes_with_correlation_id_on_aip_request(
     assert len(aip.requests) == 1
     request = aip.requests[0]
     assert request.headers[CORRELATION_HEADER] == correlation_id
-    assert json.loads(request.content)["correlation_id"] == correlation_id
+    payload = json.loads(request.content)
+    assert payload["correlation_id"] == correlation_id
+    assert payload["product_id"] == "IST-NYE"
     job = db_session.get(EvaluationJob, uuid.UUID(call_id))
     assert job is not None
     assert job.status == JOB_COMPLETED
@@ -157,7 +160,7 @@ def test_transient_aip_failures_retry_then_scorecard(
         call_id = client_with_aip.post(
             "/calls",
             files={"audio": ("call.mp3", MP3_BYTES, "audio/mpeg")},
-            data={"representative_id": str(actor.test_representative_id)},
+            data={"representative_id": str(actor.test_representative_id), "product_id": "IST-NYE"},
         ).json()["call_id"]
         _complete_stt(stt, call_id)
         client_with_aip.get(f"/calls/{call_id}")
@@ -186,7 +189,7 @@ def test_three_failures_mark_call_failed(
         call_id = client_with_aip.post(
             "/calls",
             files={"audio": ("call.mp3", MP3_BYTES, "audio/mpeg")},
-            data={"representative_id": str(actor.test_representative_id)},
+            data={"representative_id": str(actor.test_representative_id), "product_id": "IST-NYE"},
         ).json()["call_id"]
         _complete_stt(stt, call_id)
         client_with_aip.get(f"/calls/{call_id}")
@@ -205,6 +208,39 @@ def test_three_failures_mark_call_failed(
     assert job.attempt_count == 3
 
 
+def test_precheck_spelling_fixes_are_stored_on_the_transcript(
+    client_with_aip: TestClient, db_session: Session, stt: FakeStt, aip: FakeAip
+) -> None:
+    from app.models.enums import UserRole
+
+    aip.body = {
+        **DRAFT_BODY,
+        "transcript_corrections": [
+            {"segment_id": "seg-1", "original": "Adem Pira", "text": "Adempira"},
+        ],
+    }
+    actor = seed_users(db_session)[UserRole.HR]
+    with acting_as(actor):
+        call_id = client_with_aip.post(
+            "/calls",
+            files={"audio": ("call.mp3", MP3_BYTES, "audio/mpeg")},
+            data={"representative_id": str(actor.test_representative_id), "product_id": "IST-NYE"},
+        ).json()["call_id"]
+        _complete_stt(stt, call_id)
+        stt.calls[call_id]["transcription_id"] = str(uuid.uuid4())
+        stt.calls[call_id]["segments"][0]["text"] = "Adem Pira"
+        client_with_aip.get(f"/calls/{call_id}")
+        run_pending_jobs_once(session=db_session)
+        draft = client_with_aip.get(f"/calls/{call_id}/evaluation/draft").json()
+        transcript = client_with_aip.get(f"/calls/{call_id}/transcript").json()
+
+    assert draft["transcript"]["segments"][0]["text"] == "Adempira"
+    assert transcript["segments"][0]["text"] == "Adempira"
+    record = db_session.get(CallUpload, uuid.UUID(call_id))
+    assert record is not None
+    assert record.transcript_text_edits == {"seg-1": "Adempira"}
+
+
 def test_evaluation_stub_endpoint_removed(
     client_with_aip: TestClient, db_session: Session, stt: FakeStt
 ) -> None:
@@ -215,7 +251,7 @@ def test_evaluation_stub_endpoint_removed(
         call_id = client_with_aip.post(
             "/calls",
             files={"audio": ("call.mp3", MP3_BYTES, "audio/mpeg")},
-            data={"representative_id": str(actor.test_representative_id)},
+            data={"representative_id": str(actor.test_representative_id), "product_id": "IST-NYE"},
         ).json()["call_id"]
         _complete_stt(stt, call_id)
         response = client_with_aip.post(f"/calls/{call_id}/evaluation", json={})

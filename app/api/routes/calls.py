@@ -69,6 +69,7 @@ def _http_error(exc: Exception) -> HTTPException:
 def upload_call(
     representative_id: Annotated[uuid.UUID, Form(description="Active Operator ID from GET /representatives")],
     audio: Annotated[UploadFile, File(description="Call recording in MP3 or WAV format")],
+    product_id: Annotated[str, Form(description="OTA product id, e.g. IST-NYE")],
     external_call_id: Annotated[str | None, Form()] = None,
     caller_number: Annotated[str | None, Form()] = None,
     callee_number: Annotated[str | None, Form()] = None,
@@ -78,6 +79,7 @@ def upload_call(
 ) -> CallStatusRead:
     try:
         metadata = CallUploadMetadata(
+            product_id=product_id.strip().upper(),
             external_call_id=external_call_id or None,
             caller_number=caller_number or None,
             callee_number=callee_number or None,
@@ -232,6 +234,23 @@ def get_evaluation_draft(
 ) -> dict:
     try:
         return service.get_evaluation_draft(actor=actor, call_id=call_id)
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get(
+    "/{call_id}/evaluation/tools",
+    summary="OTA tool calls made while evaluating the call",
+)
+def get_evaluation_tools(
+    call_id: uuid.UUID,
+    actor: User = Depends(require_call_manager),
+    service: CallService = Depends(get_call_service),
+) -> dict:
+    try:
+        return service.get_evaluation_tools(actor=actor, call_id=call_id)
     except ConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:

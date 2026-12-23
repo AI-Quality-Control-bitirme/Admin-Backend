@@ -11,7 +11,9 @@ def test_upload_scope_history_and_contract(client, db_session, stt):
     schema = client.get("/openapi.json").json()
     route = schema["paths"]["/calls"]["post"]
     ref = route["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"]
-    assert "representative_id" in schema["components"]["schemas"][ref.split("/")[-1]]["required"]
+    required = schema["components"]["schemas"][ref.split("/")[-1]]["required"]
+    assert "representative_id" in required
+    assert "product_id" in required
     assert route["security"]
     with acting_as(local[UserRole.HR]):
         assert client.get("/representatives").json() == [{"id": str(operator.id), "full_name": "operator"}]

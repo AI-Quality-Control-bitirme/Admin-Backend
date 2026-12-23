@@ -139,6 +139,7 @@ def upload(client: TestClient, filename: str = "call-001.mp3", content: bytes = 
     actor = app.dependency_overrides.get(get_current_user)
     if actor:
         data.setdefault("representative_id", str(actor().test_representative_id))
+    data.setdefault("product_id", "IST-NYE")
     return client.post(
         "/calls",
         files={"audio": (filename, content, "audio/mpeg")},
@@ -176,6 +177,8 @@ def test_upload_creates_call_with_correlation_id(
     assert record.uploaded_by_id == actor.id
     assert body["representative_id"] == str(actor.test_representative_id)
     assert body["representative_name"] == "operator"
+    assert body["product_id"] == "IST-NYE"
+    assert record.product_id == "IST-NYE"
 
 
 def test_status_follows_stt_until_transcribed(
@@ -265,6 +268,23 @@ def test_invalid_metadata_returns_422(
         response = upload(client, caller_number="9" * 65)
 
     assert response.status_code == 422
+    assert stt.requests == []
+
+
+def test_missing_or_invalid_product_id_returns_422(
+    client: TestClient, db_session: Session, stt: FakeStt
+) -> None:
+    actor = seed_users(db_session)[UserRole.HR]
+    with acting_as(actor):
+        missing = client.post(
+            "/calls",
+            files={"audio": ("call-001.mp3", MP3_BYTES, "audio/mpeg")},
+            data={"representative_id": str(actor.test_representative_id)},
+        )
+        invalid = upload(client, product_id="std flex")
+
+    assert missing.status_code == 422
+    assert invalid.status_code == 422
     assert stt.requests == []
 
 
