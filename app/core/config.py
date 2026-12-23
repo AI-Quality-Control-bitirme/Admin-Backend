@@ -42,6 +42,9 @@ class Settings(BaseSettings):
 
     stt_service_url: str = "http://localhost:8002"
     stt_timeout_seconds: float = Field(default=30.0, gt=0)
+    stt_admin_api_key: SecretStr = SecretStr(
+        "stt-admin-development-key-change-me-in-production"
+    )
     aip_service_url: str | None = None
     aip_timeout_seconds: float = Field(default=180.0, gt=0)
     # Shared secret with the AI Evaluation Service, for the requests in both directions.
