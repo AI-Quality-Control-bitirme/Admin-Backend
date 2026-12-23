@@ -235,10 +235,111 @@ def test_precheck_spelling_fixes_are_stored_on_the_transcript(
         transcript = client_with_aip.get(f"/calls/{call_id}/transcript").json()
 
     assert draft["transcript"]["segments"][0]["text"] == "Adempira"
+    assert draft["transcript"]["segments"][0]["original_text"] == "Adem Pira"
     assert transcript["segments"][0]["text"] == "Adempira"
     record = db_session.get(CallUpload, uuid.UUID(call_id))
     assert record is not None
     assert record.transcript_text_edits == {"seg-1": "Adempira"}
+
+
+def test_rerun_sends_original_stt_so_precheck_can_correct_again(
+    client_with_aip: TestClient, db_session: Session, stt: FakeStt, aip: FakeAip
+) -> None:
+    from app.models.enums import UserRole
+
+    aip.body = {
+        **DRAFT_BODY,
+        "transcript_corrections": [
+            {"segment_id": "seg-1", "original": "Adem Pira", "text": "Adempira"},
+        ],
+    }
+    actor = seed_users(db_session)[UserRole.HR]
+    transcription_id = str(uuid.uuid4())
+    with acting_as(actor):
+        call_id = client_with_aip.post(
+            "/calls",
+            files={"audio": ("call.mp3", MP3_BYTES, "audio/mpeg")},
+            data={"representative_id": str(actor.test_representative_id), "product_id": "IST-NYE"},
+        ).json()["call_id"]
+        _complete_stt(stt, call_id)
+        stt.calls[call_id]["transcription_id"] = transcription_id
+        stt.calls[call_id]["segments"][0]["text"] = "Adem Pira"
+        client_with_aip.get(f"/calls/{call_id}")
+        run_pending_jobs_once(session=db_session)
+        saved = client_with_aip.patch(
+            f"/calls/{call_id}/transcript",
+            json={
+                "transcription_id": transcription_id,
+                "segments": [
+                    {"segment_id": "seg-1", "speaker": "representative", "text": "Adempira"},
+                ],
+            },
+        )
+        rerun = client_with_aip.post(f"/calls/{call_id}/evaluation/rerun")
+        run_pending_jobs_once(session=db_session)
+        draft = client_with_aip.get(f"/calls/{call_id}/evaluation/draft").json()
+
+    assert saved.status_code == 200
+    assert rerun.status_code == 200
+    assert len(aip.requests) == 2
+    rerun_payload = json.loads(aip.requests[1].content)
+    assert rerun_payload["transcript"]["segments"][0]["text"] == "Adem Pira"
+    assert draft["transcript"]["segments"][0]["text"] == "Adempira"
+    assert draft["transcript_corrections"][0]["text"] == "Adempira"
+    record = db_session.get(CallUpload, uuid.UUID(call_id))
+    assert record is not None
+    assert record.transcript_text_edits == {"seg-1": "Adempira"}
+
+
+def test_rerun_keeps_a_human_transcript_edit(
+    client_with_aip: TestClient, db_session: Session, stt: FakeStt, aip: FakeAip
+) -> None:
+    from app.models.enums import UserRole
+
+    aip.body = {
+        **DRAFT_BODY,
+        "transcript_corrections": [
+            {"segment_id": "seg-1", "original": "Adem Pira", "text": "Adempira"},
+        ],
+    }
+    actor = seed_users(db_session)[UserRole.HR]
+    transcription_id = str(uuid.uuid4())
+    with acting_as(actor):
+        call_id = client_with_aip.post(
+            "/calls",
+            files={"audio": ("call.mp3", MP3_BYTES, "audio/mpeg")},
+            data={"representative_id": str(actor.test_representative_id), "product_id": "IST-NYE"},
+        ).json()["call_id"]
+        _complete_stt(stt, call_id)
+        stt.calls[call_id]["transcription_id"] = transcription_id
+        stt.calls[call_id]["segments"][0]["text"] = "Adem Pira"
+        client_with_aip.get(f"/calls/{call_id}")
+        run_pending_jobs_once(session=db_session)
+        saved = client_with_aip.patch(
+            f"/calls/{call_id}/transcript",
+            json={
+                "transcription_id": transcription_id,
+                "segments": [
+                    {
+                        "segment_id": "seg-1",
+                        "speaker": "representative",
+                        "text": "Adem Pira, merhaba.",
+                    },
+                ],
+            },
+        )
+        rerun = client_with_aip.post(f"/calls/{call_id}/evaluation/rerun")
+        run_pending_jobs_once(session=db_session)
+        draft = client_with_aip.get(f"/calls/{call_id}/evaluation/draft").json()
+
+    assert saved.status_code == 200
+    assert rerun.status_code == 200
+    rerun_payload = json.loads(aip.requests[1].content)
+    assert rerun_payload["transcript"]["segments"][0]["text"] == "Adem Pira, merhaba."
+    assert draft["transcript"]["segments"][0]["text"] == "Adem Pira, merhaba."
+    record = db_session.get(CallUpload, uuid.UUID(call_id))
+    assert record is not None
+    assert record.transcript_text_edits == {"seg-1": "Adem Pira, merhaba."}
 
 
 def test_evaluation_stub_endpoint_removed(

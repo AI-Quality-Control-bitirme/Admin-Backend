@@ -163,11 +163,42 @@ class CallService:
         draft = record.evaluation_draft or {}
         stored = tool_logs_for(self._session, record.call_id)
         return {
-            **draft,
+            **self._with_original_transcript(record, draft),
             "tool_calls": stored or draft.get("tool_calls") or [],
             "version": draft_version(draft),
             "published": self._session.get(PublishedCard, record.call_id) is not None,
         }
+
+    def _with_original_transcript(self, record: CallUpload, draft: dict) -> dict:
+        transcript = draft.get("transcript")
+        if not isinstance(transcript, dict) or not isinstance(transcript.get("segments"), list):
+            return draft
+        originals: dict[str, str] = {}
+        try:
+            raw = self._fetch_transcript(record)
+            originals = {segment.segment_id: segment.text for segment in raw.segments}
+        except (TranscriptNotReadyError, NotFoundError, UpstreamUnavailableError, UpstreamRejectedError):
+            originals = {}
+        corrections = {
+            item.get("segment_id"): item.get("original")
+            for item in (draft.get("transcript_corrections") or [])
+            if isinstance(item, dict)
+        }
+        segments = []
+        for segment in transcript["segments"]:
+            if not isinstance(segment, dict):
+                segments.append(segment)
+                continue
+            item = dict(segment)
+            segment_id = item.get("segment_id")
+            original = originals.get(segment_id) if isinstance(segment_id, str) else None
+            if original is None and isinstance(segment_id, str) and isinstance(corrections.get(segment_id), str):
+                original = corrections[segment_id]
+            if original is None:
+                original = item.get("text")
+            item["original_text"] = original
+            segments.append(item)
+        return {**draft, "transcript": {**transcript, "segments": segments}}
 
     def list_calls(self, *, actor: User) -> list[CallListItem]:
         company_id = self._require_company(actor)
@@ -360,12 +391,35 @@ class CallService:
             reset_job_for_rerun(self._session, record)
         except ConflictEvaluatingError:
             raise ConflictError("Evaluation is already running") from None
+        self._drop_automatic_transcript_edits(record)
         record.evaluation_phase = EvaluationPhase.EVALUATING.value
         record.evaluation_error = None
         record.evaluation_draft = None
         self._session.commit()
         self._session.refresh(record)
         return self._status(record, self._fetch_call(record))
+
+    @staticmethod
+    def _drop_automatic_transcript_edits(record: CallUpload) -> None:
+        """Clear previous precheck spelling fixes so a rerun can correct the original STT again."""
+        draft = record.evaluation_draft if isinstance(record.evaluation_draft, dict) else {}
+        automatic: dict[str, str] = {}
+        for item in draft.get("transcript_corrections") or []:
+            if not isinstance(item, dict):
+                continue
+            segment_id = item.get("segment_id")
+            text = item.get("text")
+            if isinstance(segment_id, str) and isinstance(text, str) and text.strip():
+                automatic[segment_id] = text.strip()
+        kept = {
+            segment_id: text
+            for segment_id, text in dict(record.transcript_text_edits or {}).items()
+            if not (
+                isinstance(text, str)
+                and automatic.get(segment_id) == text.strip()
+            )
+        }
+        record.transcript_text_edits = kept or None
 
     def _locked_record(self, actor: User, call_id: uuid.UUID) -> CallUpload:
         record = self._session.scalar(
