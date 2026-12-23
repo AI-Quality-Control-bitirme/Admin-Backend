@@ -36,13 +36,6 @@ STT_STATUS_TO_STAGE = {
 }
 
 
-class EvaluationAdvance(BaseModel):
-    """Body for the evaluation stub. Omit it to move one stage forward."""
-
-    fail: bool = False
-    error_message: str | None = Field(default=None, min_length=1)
-
-
 class CallUploadMetadata(BaseModel):
     external_call_id: str | None = Field(default=None, max_length=255)
     caller_number: str | None = Field(default=None, max_length=64)

@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from app.services.aip_client import AipClient
-from app.services.errors import UpstreamUnavailableError
+from app.services.errors import UpstreamRejectedError, UpstreamUnavailableError
 
 TOKEN = "test-service-token-with-32-characters"
 
@@ -31,7 +31,7 @@ def test_evaluate_sends_the_token_and_the_correlation_id() -> None:
 
 def test_a_rejected_token_is_an_error_without_the_token_in_it() -> None:
     aip = client(lambda _: httpx.Response(401, json={"detail": "Invalid service token"}))
-    with pytest.raises(UpstreamUnavailableError, match="HTTP 401") as caught:
+    with pytest.raises(UpstreamRejectedError) as caught:
         aip.evaluate("c1", {}, correlation_id=uuid.uuid4())
     assert TOKEN not in str(caught.value)
 

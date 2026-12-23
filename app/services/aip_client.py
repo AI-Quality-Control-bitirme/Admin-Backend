@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 
-from app.services.errors import UpstreamUnavailableError
+from app.services.errors import UpstreamRejectedError, UpstreamUnavailableError
 from app.services.stt_client import CORRELATION_HEADER
 
 SERVICE_TOKEN_HEADER = "X-Service-Token"
@@ -38,11 +38,13 @@ class AipClient:
             response = self._client.post(f"/evaluations/{call_id}", json=payload, headers=headers)
         except httpx.RequestError as exc:
             raise UpstreamUnavailableError(f"AIP Service unreachable: {exc}") from exc
-        if response.status_code != 200:
-            detail = response.text[:500]
+        detail = response.text[:500]
+        if response.status_code >= 500:
             raise UpstreamUnavailableError(
                 f"AIP Service returned HTTP {response.status_code}: {detail}"
             )
+        if response.status_code != 200:
+            raise UpstreamRejectedError(response.status_code, detail)
         body = response.json()
         if not isinstance(body, dict):
             raise UpstreamUnavailableError("AIP Service returned an unexpected body")

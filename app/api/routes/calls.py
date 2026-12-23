@@ -15,7 +15,6 @@ from app.schemas.call import (
     CallStatusRead,
     CallTranscriptRead,
     CallUploadMetadata,
-    EvaluationAdvance,
     EvaluationDraftUpdate,
     SpeakerCorrectionsUpdate,
     TranscriptEditsUpdate,
@@ -198,44 +197,6 @@ def save_transcript_edits(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
-        raise _http_error(exc) from exc
-
-
-@router.post(
-    "/{call_id}/evaluation",
-    response_model=CallStatusRead,
-    summary="Advance the evaluation stub for a transcribed call",
-    responses={
-        409: {"description": "Transcription is not complete, or it failed"},
-        422: {"description": "fail is true without an error summary"},
-    },
-)
-def advance_evaluation(
-    call_id: uuid.UUID,
-    payload: EvaluationAdvance | None = None,
-    actor: User = Depends(require_call_manager),
-    service: CallService = Depends(get_call_service),
-) -> CallStatusRead:
-    """Stand-in for the AIP evaluation request until that HTTP API exists.
-
-    The first call moves `transcribed` to `evaluating`. The next call moves it to
-    `evaluation_complete`, or to `failed` when `fail` is true. `correlation_id` on
-    the job is the id that request will send.
-    """
-    body = payload or EvaluationAdvance()
-    if body.fail and not body.error_message:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A failed evaluation needs an error summary",
-        )
-    try:
-        return service.advance_evaluation(
-            actor=actor,
-            call_id=call_id,
-            fail=body.fail,
-            error_message=body.error_message,
-        )
-    except (ForbiddenError, NotFoundError, ConflictError, UpstreamUnavailableError) as exc:
         raise _http_error(exc) from exc
 
 
