@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,6 +34,9 @@ class Settings(BaseSettings):
 
     stt_service_url: str = "http://localhost:8002"
     stt_timeout_seconds: float = Field(default=30.0, gt=0)
+    stt_admin_api_key: SecretStr = SecretStr(
+        "stt-admin-development-key-change-me-in-production"
+    )
     aip_service_url: str | None = None
     aip_timeout_seconds: float = Field(default=180.0, gt=0)
     max_upload_size_mb: int = Field(default=25, ge=1)
