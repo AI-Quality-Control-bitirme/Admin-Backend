@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     jwt_issuer: str = "admin-service"
     jwt_ttl_seconds: int = Field(default=28800, ge=300, le=604800)
 
+    recording_dir: str | None = None
     stt_service_url: str = "http://localhost:8002"
     stt_timeout_seconds: float = Field(default=30.0, gt=0)
     stt_admin_api_key: SecretStr = SecretStr(

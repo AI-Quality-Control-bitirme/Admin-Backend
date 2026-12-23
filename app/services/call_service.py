@@ -422,6 +422,9 @@ class CallService:
             raise ForbiddenError("Call uploads belong to a company account")
         return actor.company_id
 
+    def authorize_recording(self, actor: User, call_id: uuid.UUID) -> None:
+        self._get_record(actor, call_id)
+
     def _get_record(self, actor: User, call_id: uuid.UUID) -> CallUpload:
         company_id = self._require_company(actor)
         record = self._session.get(CallUpload, call_id)
@@ -469,7 +472,11 @@ class CallService:
         call_type = draft.get("call_type")
         ready = (
             record.evaluation_phase == EvaluationPhase.COMPLETE.value
-            and record.evaluation_draft is not None
+            and draft.get("call_id") == str(record.call_id)
+            and isinstance(draft.get("transcript"), dict)
+            and isinstance(draft["transcript"].get("segments"), list)
+            and isinstance(draft.get("agents"), list)
+            and any(isinstance(agent, dict) and agent.get("criteria") for agent in draft["agents"])
         )
         return CallListItem(
             call_id=record.call_id,
