@@ -419,6 +419,8 @@ def test_list_calls_returns_company_scorecards(
             "call_id": second["call_id"],
             "call_type": "enquiry",
             "overall_score": 96,
+            "agents": [{"criteria": [{"criterion_id": "COM1"}]}],
+            "transcript": {"segments": []},
         }
         db_session.commit()
         listed = client.get("/calls")
@@ -464,3 +466,11 @@ def test_unauthenticated_list_returns_401(client: TestClient, stt: FakeStt) -> N
     response = client.get("/calls")
     assert response.status_code == 401
     assert stt.requests == []
+
+@pytest.mark.parametrize("draft", [{}, {"agents": []}, {"call_id": "another-call"}])
+def test_unusable_draft_is_not_ready(draft):
+    record = CallUpload(call_id=uuid.uuid4(), correlation_id=uuid.uuid4(),
+                        original_filename="test.wav", evaluation_phase="complete",
+                        evaluation_draft=draft, created_at=datetime.now(timezone.utc))
+    from app.services.call_service import CallService
+    assert not CallService._list_item(record).scorecard_ready
