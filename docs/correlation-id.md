@@ -35,20 +35,13 @@ Unknown `correlation_id`, or a call that belongs to another company, is `404`. T
 | `uploaded` | STT `pending` | no | null |
 | `transcribing` | STT `processing` | no | null |
 | `transcribed` | STT `completed`, evaluation not started | no | null |
-| `evaluating` | evaluation stub started | no | null |
-| `evaluation_complete` | evaluation stub finished | yes | null |
-| `failed` | STT failed, or the evaluation stub failed | yes | non-empty |
+| `evaluating` | evaluation job queued or running | no | null |
+| `evaluation_complete` | AIP evaluation finished | yes | null |
+| `failed` | STT failed, or evaluation failed after retries | yes | non-empty |
 
-## Evaluation stub
+## Evaluation queue (SCRUM-102)
 
-`POST /calls/{call_id}/evaluation` stands in for the AIP request. It does not call AIP.
-
-- First call, after `transcribed`: stage becomes `evaluating`.
-- Next call: stage becomes `evaluation_complete`.
-- `{"fail": true, "error_message": "..."}` while evaluating (or before complete): stage becomes `failed` and `error_message` is that text. `fail` without `error_message` is `422`.
-- Calling it before STT completes, or after STT failed, is `409`.
-
-When the AIP HTTP API exists, that request will carry the same id as `X-Correlation-ID` and as a JSON `correlation_id` field. This service will log that id on the request. Until then the stub logs `correlation_id` and moves the stage.
+When STT reaches `completed` and `AIP_SERVICE_URL` is set, the first status poll after `transcribed` enqueues one durable row in `evaluation_jobs` (unique on `call_id`; duplicate polls do nothing). A background worker calls AIP with the same `correlation_id` as the call, as `X-Correlation-ID` and in the JSON body. Transient AIP errors are retried up to three attempts; then the call stage becomes `failed` with `error_message` set. Admin restarts resume pending jobs from the database. Re-run evaluation via `POST /calls/{call_id}/evaluation/rerun` after a previous result.
 
 ## Logs
 

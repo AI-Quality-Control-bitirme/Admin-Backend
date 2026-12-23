@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import authentication, calls, companies, evaluation, health, teams, reports, users
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.services.evaluation_queue import start_evaluation_worker, stop_evaluation_worker
 
 configure_logging()
 
@@ -15,7 +16,11 @@ configure_logging()
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     app.state.settings = settings
-    yield
+    start_evaluation_worker()
+    try:
+        yield
+    finally:
+        stop_evaluation_worker()
 
 
 def create_app() -> FastAPI:

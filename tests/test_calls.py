@@ -16,6 +16,7 @@ from app.api.deps import get_stt_client
 from app.main import app
 from app.models import CallUpload, Company, User, UserRole
 from app.repositories.user_repository import UserRepository
+from app.services.evaluation_queue import set_stt_transport_for_tests
 from app.services.stt_client import CORRELATION_HEADER, SttClient
 
 MP3_BYTES = b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x64" + b"\x00" * 64
@@ -90,10 +91,13 @@ class FakeStt:
 @pytest.fixture
 def stt() -> Iterator[FakeStt]:
     fake = FakeStt()
+    transport = httpx.MockTransport(fake)
+    set_stt_transport_for_tests(transport)
     app.dependency_overrides[get_stt_client] = lambda: SttClient(
-        "http://stt.test", timeout=5, transport=httpx.MockTransport(fake)
+        "http://stt.test", timeout=5, transport=transport
     )
     yield fake
+    set_stt_transport_for_tests(None)
     app.dependency_overrides.pop(get_stt_client, None)
 
 
@@ -311,31 +315,22 @@ def test_roles_without_upload_permission_are_forbidden(
     assert stt.requests == []
 
 
-def test_correlation_status_follows_evaluation_stub(
-    client: TestClient, db_session: Session, stt: FakeStt, caplog
+def test_correlation_status_still_matches_call_id_lookup(
+    client: TestClient, db_session: Session, stt: FakeStt
 ) -> None:
     actor = seed_users(db_session)[UserRole.HR]
     with acting_as(actor):
-        with caplog.at_level(logging.INFO):
-            uploaded = upload(client).json()
+        uploaded = upload(client).json()
         call_id = uploaded["call_id"]
         correlation_id = uploaded["correlation_id"]
 
         stt.set_status(call_id, "completed")
-        transcribed = client.get(f"/calls/correlation/{correlation_id}").json()
-        evaluating = client.post(f"/calls/{call_id}/evaluation", json={}).json()
-        complete = client.post(f"/calls/{call_id}/evaluation", json={}).json()
+        by_correlation = client.get(f"/calls/correlation/{correlation_id}").json()
+        by_id = client.get(f"/calls/{call_id}").json()
 
-    assert transcribed["stage"] == "transcribed"
-    assert transcribed["correlation_id"] == correlation_id
-    assert evaluating["stage"] == "evaluating"
-    assert evaluating["is_terminal"] is False
-    assert complete["stage"] == "evaluation_complete"
-    assert complete["is_terminal"] is True
-    assert complete["error_message"] is None
-    assert any(
-        getattr(record, "correlation_id", None) == correlation_id for record in caplog.records
-    )
+    assert by_correlation["correlation_id"] == correlation_id
+    assert by_id["correlation_id"] == correlation_id
+    assert by_correlation["stage"] == by_id["stage"]
 
 
 def test_unknown_correlation_id_returns_404(
@@ -361,39 +356,16 @@ def test_other_company_correlation_id_returns_404(
         assert client.get(f"/calls/correlation/{correlation_id}").status_code == 404
 
 
-def test_evaluation_failure_has_error_summary(
-    client: TestClient, db_session: Session, stt: FakeStt
-) -> None:
-    actor = seed_users(db_session)[UserRole.COMPANY_ADMIN]
-    with acting_as(actor):
-        call_id = upload(client).json()["call_id"]
-        stt.set_status(call_id, "completed")
-        client.post(f"/calls/{call_id}/evaluation", json={})
-        missing = client.post(
-            f"/calls/{call_id}/evaluation",
-            json={"fail": True},
-        )
-        failed = client.post(
-            f"/calls/{call_id}/evaluation",
-            json={"fail": True, "error_message": "AIP rubric missing"},
-        )
-
-    assert failed.status_code == 200
-    assert failed.json()["stage"] == "failed"
-    assert failed.json()["error_message"] == "AIP rubric missing"
-    assert failed.json()["is_terminal"] is True
-    assert missing.status_code == 422
-
-
-def test_evaluation_before_transcript_is_conflict(
+def test_manual_evaluation_endpoint_is_removed(
     client: TestClient, db_session: Session, stt: FakeStt
 ) -> None:
     actor = seed_users(db_session)[UserRole.HR]
     with acting_as(actor):
         call_id = upload(client).json()["call_id"]
+        stt.set_status(call_id, "completed")
         response = client.post(f"/calls/{call_id}/evaluation", json={})
 
-    assert response.status_code == 409
+    assert response.status_code == 404
 
 
 def test_unauthenticated_upload_returns_401(client: TestClient, stt: FakeStt) -> None:
