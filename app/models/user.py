@@ -11,6 +11,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
+    Integer,
     String,
     Uuid,
     UniqueConstraint,
@@ -61,6 +62,9 @@ class User(Base):
     team_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"), index=True)
     email: Mapped[str] = mapped_column(String(254), nullable=False, unique=True)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    session_version: Mapped[int] = mapped_column(Integer, server_default="0")
+    reset_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
+    reset_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[UserRole] = mapped_column(
         Enum(
