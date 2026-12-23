@@ -59,7 +59,7 @@ Uçları yalnızca `company_admin` ve `hr` rolleri kullanabilir. `operator` ve `
 | `POST /calls` | `multipart/form-data`: zorunlu `representative_id` (aktif Operator UUID) ve `audio` (MP3 veya WAV, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu ve üretilen `correlation_id` değerini döner. |
 | `GET /calls/{call_id}` | Çağrının güncel aşaması. |
 | `GET /calls/correlation/{correlation_id}` | Aynı durum, korelasyon kimliğiyle. Bilinmeyen id `404`. |
-| `POST /calls/{call_id}/evaluation` | AIP gelene kadar değerlendirme saplaması: `transcribed` → `evaluating` → `evaluation_complete`. |
+| `POST /calls/{call_id}/evaluation/rerun` | Transkriptten değerlendirmeyi yeniden kuyruğa alır (`AIP_SERVICE_URL` gerekir). |
 | `GET /calls/{call_id}/transcript` | Transkript hazırsa `200`, hazır değilse veya başarısız olduysa `409`. |
 
 Durum yanıtı: `call_id`, `correlation_id`, `original_filename`, `stage`, `is_terminal`, `error_message`, `uploaded_at`, `updated_at`. Sözleşme: [docs/correlation-id.md](docs/correlation-id.md).
@@ -69,9 +69,9 @@ Durum yanıtı: `call_id`, `correlation_id`, `original_filename`, `stage`, `is_t
 | `uploaded` | STT `pending` | Hayır |
 | `transcribing` | STT `processing` | Hayır |
 | `transcribed` | STT `completed`, değerlendirme başlamadı | Hayır |
-| `evaluating` | Değerlendirme saplaması başladı | Hayır |
-| `evaluation_complete` | Değerlendirme saplaması bitti | Evet |
-| `failed` | STT veya değerlendirme başarısız | Evet; `error_message` doludur |
+| `evaluating` | AIP değerlendirme kuyruğunda veya çalışıyor | Hayır |
+| `evaluation_complete` | AIP değerlendirmesi bitti | Evet |
+| `failed` | STT veya AIP (3 deneme sonrası) başarısız | Evet; `error_message` doludur |
 
 `correlation_id`, STT'ye hem `X-Correlation-ID` başlığında hem de `correlation_id` form alanında gönderilir. STT bu değeri çağrı kaydında saklar ve `GET` yanıtlarında geri verir. Admin log satırlarında `correlation_id=` alanı vardır.
 

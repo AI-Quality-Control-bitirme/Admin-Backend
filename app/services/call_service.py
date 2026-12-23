@@ -168,70 +168,26 @@ class CallService:
 
     def _maybe_start_evaluation(self, record: CallUpload, stage: CallStage) -> None:
         from app.core.config import get_settings
-        from app.services.evaluation_job import mark_evaluating, run_evaluation_job
-        import threading
+        from app.services.evaluation_queue import mark_evaluating, try_enqueue_evaluation
 
         settings = get_settings()
         if not settings.aip_enabled or stage is not CallStage.TRANSCRIBED:
             return
-        if not mark_evaluating(record):
+        if record.evaluation_phase != EvaluationPhase.NONE.value:
             return
+        if not try_enqueue_evaluation(self._session, record):
+            return
+        mark_evaluating(record)
         self._session.commit()
-        threading.Thread(
-            target=run_evaluation_job, args=(record.call_id,), daemon=True
-        ).start()
 
     def get_status_by_correlation(
         self, *, actor: User, correlation_id: uuid.UUID
     ) -> CallStatusRead:
         record = self._get_by_correlation(actor, correlation_id)
+        status = self._status_from_stt(record)
+        self._maybe_start_evaluation(record, status.stage)
+        self._session.refresh(record)
         return self._status_from_stt(record)
-
-    def advance_evaluation(
-        self,
-        *,
-        actor: User,
-        call_id: uuid.UUID,
-        fail: bool = False,
-        error_message: str | None = None,
-    ) -> CallStatusRead:
-        """Move a transcribed call through the AIP stub: evaluating, then complete or failed.
-
-        No evaluation HTTP call is made. The same correlation_id is what that request
-        will carry once the AIP client exists.
-        """
-        record = self._get_record(actor, call_id)
-        call = self._fetch_call(record)
-        stt_stage = _stage(call.get("processing_status"))
-        if stt_stage is CallStage.FAILED:
-            raise ConflictError("Transcription failed; evaluation cannot start")
-        if stt_stage is not CallStage.TRANSCRIBED:
-            raise ConflictError("Transcription is not complete")
-
-        phase = record.evaluation_phase
-        if phase in (EvaluationPhase.COMPLETE.value, EvaluationPhase.FAILED.value):
-            return self._status(record, call)
-        if fail:
-            if not error_message:
-                raise ConflictError("A failed evaluation needs an error summary")
-            record.evaluation_phase = EvaluationPhase.FAILED.value
-            record.evaluation_error = error_message
-            outcome = "failed"
-        elif phase == EvaluationPhase.NONE.value:
-            record.evaluation_phase = EvaluationPhase.EVALUATING.value
-            outcome = "evaluating"
-        else:
-            record.evaluation_phase = EvaluationPhase.COMPLETE.value
-            record.evaluation_error = None
-            outcome = "evaluation_complete"
-        self._session.commit()
-        logger.info(
-            "Evaluation stub for call %s is %s",
-            record.call_id,
-            outcome,
-            extra={"correlation_id": str(record.correlation_id)},
-        )
-        return self._status(record, call)
 
     def _status_from_stt(self, record: CallUpload) -> CallStatusRead:
         call = self._fetch_call(record)
@@ -374,8 +330,7 @@ class CallService:
 
     def rerun_evaluation(self, *, actor: User, call_id: uuid.UUID) -> CallStatusRead:
         from app.core.config import get_settings
-        from app.services.evaluation_job import run_evaluation_job
-        import threading
+        from app.services.evaluation_queue import ConflictEvaluatingError, reset_job_for_rerun
 
         settings = get_settings()
         if not settings.aip_enabled:
@@ -389,12 +344,14 @@ class CallService:
         transcript = self.corrected_transcript(record)
         if not transcript.segments and not transcript.transcript_text:
             raise ConflictError("Transcription is not complete")
+        try:
+            reset_job_for_rerun(self._session, record)
+        except ConflictEvaluatingError:
+            raise ConflictError("Evaluation is already running") from None
         record.evaluation_phase = EvaluationPhase.EVALUATING.value
         record.evaluation_error = None
+        record.evaluation_draft = None
         self._session.commit()
-        threading.Thread(
-            target=run_evaluation_job, args=(record.call_id,), daemon=True
-        ).start()
         self._session.refresh(record)
         return self._status(record, self._fetch_call(record))
 
