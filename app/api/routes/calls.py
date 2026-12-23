@@ -1,7 +1,9 @@
 import uuid
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
@@ -198,6 +200,25 @@ def save_transcript_edits(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
         raise _http_error(exc) from exc
+
+
+@router.get("/{call_id}/audio", response_class=FileResponse)
+def call_audio(
+    call_id: uuid.UUID,
+    actor: User = Depends(require_call_manager),
+    service: CallService = Depends(get_call_service),
+    settings: Settings = Depends(get_settings),
+) -> FileResponse:
+    try:
+        service.authorize_recording(actor, call_id)
+    except (ForbiddenError, NotFoundError) as exc:
+        raise _http_error(exc) from exc
+    if settings.recording_dir:
+        for extension, mime in (("wav", "audio/wav"), ("mp3", "audio/mpeg")):
+            path = Path(settings.recording_dir) / f"{call_id}.{extension}"
+            if path.is_file() and not path.is_symlink():
+                return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, no-store"})
+    raise HTTPException(status_code=404, detail="Recording not found")
 
 
 @router.get(
