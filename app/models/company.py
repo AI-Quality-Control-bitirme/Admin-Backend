@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 if TYPE_CHECKING:
-    from app.models.hotel import CompanyAgentBinding, CompanyHotelEndpoint
+    from app.models.company_settings import CompanyAgentBinding
     from app.models.user import User
 
 
@@ -36,12 +36,6 @@ class Company(Base):
         "User",
         back_populates="company",
         cascade="all, delete-orphan",
-    )
-    hotel_endpoint: Mapped[CompanyHotelEndpoint | None] = relationship(
-        "CompanyHotelEndpoint",
-        back_populates="company",
-        cascade="all, delete-orphan",
-        uselist=False,
     )
     agent_bindings: Mapped[list[CompanyAgentBinding]] = relationship(
         "CompanyAgentBinding",

@@ -12,7 +12,7 @@ from app.models import (  # noqa: F401
     CompanyAgentBinding,
     CompanyAgentRule,
     CompanyAgentTool,
-    CompanyHotelEndpoint,
+    EvaluationConfigSnapshot,
     User,
 )
 

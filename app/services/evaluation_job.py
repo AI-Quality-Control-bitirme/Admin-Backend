@@ -20,7 +20,11 @@ def run_evaluation_job(call_id: uuid.UUID) -> None:
         return
     session = get_session_factory()()
     stt = SttClient(settings.stt_service_url, timeout=settings.stt_timeout_seconds)
-    aip = AipClient(settings.aip_service_url or "", timeout=settings.aip_timeout_seconds)
+    aip = AipClient(
+        settings.aip_service_url or "",
+        timeout=settings.aip_timeout_seconds,
+        service_token=settings.service_token.get_secret_value() if settings.service_token else None,
+    )
     try:
         record = session.get(CallUpload, call_id)
         if record is None:
@@ -44,7 +48,7 @@ def run_evaluation_job(call_id: uuid.UUID) -> None:
                 ],
             },
         }
-        draft = aip.evaluate(str(record.call_id), payload)
+        draft = aip.evaluate(str(record.call_id), payload, correlation_id=record.correlation_id)
         draft["transcript"] = {
             "transcription_id": str(transcript.transcription_id),
             "transcript_text": transcript.transcript_text,

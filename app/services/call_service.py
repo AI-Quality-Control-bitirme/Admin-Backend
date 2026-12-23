@@ -530,15 +530,17 @@ class CallService:
 
 
 def _overall_from_agents(agents: list[dict]) -> float | None:
-    scores = [
-        row.get("score")
+    """SoW: 100 x sum(weight x score / 5) / sum(assessed weights). Old drafts have no weight."""
+    assessed = [
+        (float(row.get("weight") or 1.0), float(row["score"]))
         for agent in agents
         for row in agent.get("criteria") or []
         if isinstance(row.get("score"), (int, float))
     ]
-    if not scores:
+    if not assessed:
         return None
-    return round(100.0 * (sum(float(score) for score in scores) / 5.0) / len(scores), 2)
+    total = sum(weight for weight, _ in assessed)
+    return round(100.0 * sum(weight * score / 5.0 for weight, score in assessed) / total, 2)
 
 
 def _pipeline_stage(stt_stage: CallStage, phase: str) -> CallStage:

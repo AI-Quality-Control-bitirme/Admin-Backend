@@ -5,8 +5,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
+from app.services.agent_catalog_service import AgentCatalogService
 from app.services.call_service import CallService
 from app.services.company_service import CompanyService
+from app.services.evaluation_config_service import EvaluationConfigService
 from app.services.evaluation_service import EvaluationService
 from app.services.registration_service import RegistrationService
 from app.services.stt_client import SttClient
@@ -52,3 +54,15 @@ def get_evaluation_service(
     session: Session = Depends(get_db),
 ) -> EvaluationService:
     return EvaluationService(session)
+
+
+def get_agent_catalog_service(
+    session: Session = Depends(get_db),
+) -> AgentCatalogService:
+    return AgentCatalogService(session)
+
+
+def get_evaluation_config_service(
+    session: Session = Depends(get_db),
+) -> EvaluationConfigService:
+    return EvaluationConfigService(session)

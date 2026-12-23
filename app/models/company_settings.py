@@ -1,34 +1,21 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid, func
+from sqlalchemy import JSON, ForeignKey, Integer, String, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 
 if TYPE_CHECKING:
+    from app.models.catalog import CatalogAgent
     from app.models.company import Company
 
 
-class CompanyHotelEndpoint(Base):
-    __tablename__ = "company_hotel_endpoints"
-
-    company_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid, ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True
-    )
-    base_url: Mapped[str] = mapped_column(String(500), nullable=False)
-    api_token: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
-    )
-
-    company: Mapped[Company] = relationship("Company", back_populates="hotel_endpoint")
-
-
 class CompanyAgentBinding(Base):
+    """An agent a company activated: child of the shared agent, holding only what the company changed."""
+
     __tablename__ = "company_agent_bindings"
     __table_args__ = (UniqueConstraint("company_id", "agent_key", name="uq_company_agent"),)
 
@@ -36,10 +23,15 @@ class CompanyAgentBinding(Base):
     company_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    agent_key: Mapped[str] = mapped_column(String(64), nullable=False)
-    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    agent_key: Mapped[str] = mapped_column(String(64), ForeignKey("catalog_agents.key"), nullable=False)
+    call_types: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=lambda: ["enquiry", "booking", "date_change", "cancellation", "complaint"]
+    )
+    # CriteriaOverrides (app/evaluation/rubric.py): only the differences from the shared criteria.
+    criteria_overrides: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
 
     company: Mapped[Company] = relationship("Company", back_populates="agent_bindings")
+    agent: Mapped[CatalogAgent] = relationship("CatalogAgent")
     rules: Mapped[list[CompanyAgentRule]] = relationship(
         "CompanyAgentRule",
         back_populates="binding",

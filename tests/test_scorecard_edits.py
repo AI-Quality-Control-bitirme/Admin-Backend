@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models import CallUpload, User, UserRole
+from app.services.call_service import _overall_from_agents
 from tests.test_calls import acting_as, seed_users, stt, upload
 
 
@@ -123,3 +124,16 @@ def test_operator_cannot_edit_scorecard(client, db_session, stt):
                 {"criterion_id": "COM1", "score": 4, "reason": "ok"}
             ]}]},
         ).status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        ([{"score": 5, "weight": 3.0}, {"score": 0, "weight": 1.0}], 75.0),
+        ([{"score": 5, "weight": 3.0}, {"score": None, "weight": 1.0}], 100.0),
+        ([{"score": 5}, {"score": 0}], 50.0),  # drafts stored before weights existed
+        ([{"score": None, "weight": 1.0}], None),
+    ],
+)
+def test_overall_score_uses_criterion_weights(rows: list[dict], expected: float | None) -> None:
+    assert _overall_from_agents([{"criteria": rows}]) == expected
