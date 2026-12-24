@@ -183,13 +183,15 @@ class CallService:
     def _review_data(self, record: CallUpload) -> dict:
         draft = record.evaluation_draft or {}
         stored = tool_logs_for(self._session, record.call_id)
-        return {
+        review = {
             **self._with_original_transcript(record, draft),
             "tool_calls": stored or draft.get("tool_calls") or [],
             "version": draft_version(draft),
             "version_number": record.current_version,
             **self._publication(record, draft),
         }
+        review.pop("agent_traces", None)
+        return review
 
     def _publication(self, record: CallUpload, draft: dict) -> dict:
         """What the representative sees now, and whether this draft differs from it."""
