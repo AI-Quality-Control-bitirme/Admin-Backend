@@ -49,7 +49,11 @@ def test_existing_results_become_version_one() -> None:
         migrate(connection, "upgrade")
         migrate(connection, "upgrade")
 
-        rows = {row.call_id: row for row in connection.execute(sa.select(versions))}
+        # Only the columns of this revision: later migrations add more.
+        rows = {row.call_id: row for row in connection.execute(sa.select(
+            versions.c.call_id, versions.c.number, versions.c.draft, versions.c.ai_result,
+            versions.c.transcript_text_edits,
+        ))}
         assert rows.keys() == {untouched, edited}
         assert (rows[untouched].number, rows[untouched].draft, rows[untouched].ai_result) == (
             1, {"overall_score": 75}, {"overall_score": 75},

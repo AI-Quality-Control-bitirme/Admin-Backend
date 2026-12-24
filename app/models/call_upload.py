@@ -49,6 +49,8 @@ class CallUpload(Base):
     corrected_transcription_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     speaker_corrections: Mapped[dict[str, str] | None] = mapped_column(JSON)
     transcript_text_edits: Mapped[dict[str, str] | None] = mapped_column(JSON)
+    # The type a person selected because the AI found none. The AI's own answer stays in the draft.
+    selected_call_type: Mapped[str | None] = mapped_column(String(32))
     evaluation_phase: Mapped[str] = mapped_column(
         String(32), nullable=False, default="none", server_default="none"
     )
@@ -85,6 +87,7 @@ class EvaluationVersion(Base):
     corrected_transcription_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     speaker_corrections: Mapped[dict[str, str] | None] = mapped_column(JSON)
     transcript_text_edits: Mapped[dict[str, str] | None] = mapped_column(JSON)
+    selected_call_type: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

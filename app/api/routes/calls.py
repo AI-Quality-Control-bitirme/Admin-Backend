@@ -18,6 +18,7 @@ from app.schemas.call import (
     CallTranscriptRead,
     CallUploadMetadata,
     EvaluationDraftUpdate,
+    EvaluationRerun,
     EvaluationVersionRead,
     SpeakerCorrectionsUpdate,
     TranscriptEditsUpdate,
@@ -336,11 +337,14 @@ def use_evaluation_version(
 )
 def rerun_evaluation(
     call_id: uuid.UUID,
+    payload: EvaluationRerun | None = None,
     actor: User = Depends(require_call_manager),
     service: CallService = Depends(get_call_service),
 ) -> CallStatusRead:
     try:
-        return service.rerun_evaluation(actor=actor, call_id=call_id)
+        return service.rerun_evaluation(
+            actor=actor, call_id=call_id, call_type=payload.call_type if payload else None
+        )
     except (ConflictError, TranscriptNotReadyError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:

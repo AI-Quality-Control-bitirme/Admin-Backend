@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
+from app.schemas.evaluation import CallType
+
 
 class CallStage(str, enum.Enum):
     """Pipeline stage shown in the Panel; names follow the SCRUM-80 status contract."""
@@ -96,6 +98,8 @@ class CallListItem(BaseModel):
     # What the representative and the reports show. Null until the card is published.
     published_score: float | None = None
     call_type: str | None = None
+    # The AI is not sure of the result: the score counts only once the card is published.
+    review_required: bool = False
     scorecard_ready: bool
     error_message: str | None = None
 
@@ -173,6 +177,13 @@ class EvaluationDraftUpdate(BaseModel):
     agents: list[AgentScoreEdit] = Field(min_length=1)
     # The evaluation version the person was looking at.
     version_number: int | None = None
+
+
+class EvaluationRerun(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # For a call whose type the AI did not find. Without it an earlier selection stays.
+    call_type: CallType | None = None
 
 
 class CallTranscriptRead(BaseModel):
