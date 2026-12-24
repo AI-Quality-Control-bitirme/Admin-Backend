@@ -79,7 +79,8 @@ def my_card(call_id: uuid.UUID, actor: User = Depends(operator), db: Session = D
     )).first()
     if not row:
         raise HTTPException(404, "Published card not found")
-    return row[1].card
+    # Prompts and raw AI answers are for the super admin only.
+    return {key: value for key, value in row[1].card.items() if key != "agent_traces"}
 
 
 @router.get("/teams/{team_id}/report")

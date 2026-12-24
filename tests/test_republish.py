@@ -92,3 +92,16 @@ def test_a_card_that_was_never_published_has_no_published_score(card) -> None:
     with acting_as(card.hr):
         draft = card.draft()
     assert (draft["published"], draft["published_score"], draft["unpublished_changes"]) == (False, None, False)
+
+
+def test_only_the_super_admin_sees_the_agent_traces(card, db_session) -> None:
+    """Prompts and raw AI answers, with the scores before a correction, are for the super admin only."""
+    record = db_session.get(CallUpload, uuid.UUID(card.id))
+    record.evaluation_draft = {**record.evaluation_draft, "agent_traces": [{"agent": "communication"}]}
+    db_session.commit()
+    with acting_as(card.hr):
+        assert card.publish() == 201
+        assert card.draft()["unpublished_changes"] is False
+        assert "agent_traces" not in card.client.get(f"/calls/{card.id}/evaluation/versions/1").json()
+    with acting_as(card.rep):
+        assert "agent_traces" not in card.client.get(f"/me/scorecards/{card.id}").json()
