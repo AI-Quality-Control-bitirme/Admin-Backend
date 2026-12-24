@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import authentication, calls, companies, evaluation, health, internal, teams, reports, users
+from app.api.routes import authentication, calls, companies, evaluation, health, internal, ops, teams, reports, users
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.services.evaluation_queue import start_evaluation_worker, stop_evaluation_worker
@@ -45,6 +45,7 @@ def create_app() -> FastAPI:
     app.include_router(teams.router)
     app.include_router(reports.router)
     app.include_router(calls.router)
+    app.include_router(ops.router)
     app.include_router(internal.router)
     return app
 

@@ -154,7 +154,7 @@ def test_upload_creates_call_with_correlation_id(
     actor = seed_users(db_session)[role]
 
     with acting_as(actor):
-        response = upload(client, external_call_id="pbx-42", caller_number="+905551234567")
+        response = upload(client, call_date="2026-12-23", external_call_id="pbx-42", caller_number="+905551234567")
 
     assert response.status_code == 201
     body = response.json()
@@ -172,6 +172,8 @@ def test_upload_creates_call_with_correlation_id(
 
     record = db_session.get(CallUpload, uuid.UUID(body["call_id"]))
     assert record is not None
+    assert record.call_date.isoformat() == "2026-12-23"
+    assert b"call_date" not in request.content
     assert record.correlation_id == correlation_id
     assert record.company_id == actor.company_id
     assert record.uploaded_by_id == actor.id
