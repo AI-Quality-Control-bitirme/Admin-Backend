@@ -242,6 +242,7 @@ def _evaluation_payload(record: CallUpload, transcript) -> dict:
         "correlation_id": str(record.correlation_id),
         "product_id": record.product_id,
         "call_date": record.call_date.isoformat() if record.call_date else None,
+        "call_type": record.selected_call_type,
         "transcript": {
             "call_id": str(record.call_id),
             "segments": [

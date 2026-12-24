@@ -62,7 +62,7 @@ Uçları yalnızca `company_admin` ve `hr` rolleri kullanabilir. `operator` ve `
 | `GET /calls/{call_id}/evaluation/versions` | Çağrının bütün değerlendirmelerini yeniden eskiye listeler. |
 | `GET /calls/{call_id}/evaluation/versions/{number}` | Bir versiyonu taslak skor kartı biçiminde döndürür. |
 | `POST /calls/{call_id}/evaluation/versions/{number}/use` | Eski bir versiyonu puanları, transkripti ve tool kayıtlarıyla güncel yapar. Değerlendirme sürerken `409` döner. |
-| `POST /calls/{call_id}/evaluation/rerun` | Transkriptten değerlendirmeyi yeniden kuyruğa alır (`AIP_SERVICE_URL` gerekir). |
+| `POST /calls/{call_id}/evaluation/rerun` | Transkriptten değerlendirmeyi yeniden kuyruğa alır (`AIP_SERVICE_URL` gerekir). İsteğe bağlı gövde: `{"call_type": "booking"}`. |
 | `GET /calls/{call_id}/transcript` | Transkript hazırsa `200`, hazır değilse veya başarısız olduysa `409`. |
 
 Durum yanıtı: `call_id`, `correlation_id`, `original_filename`, `stage`, `is_terminal`, `error_message`, `uploaded_at`, `updated_at`. Sözleşme: [docs/correlation-id.md](docs/correlation-id.md).
@@ -104,6 +104,8 @@ eski transkript kimliğiyle kaydetme isteği `409` döner.
 Yüklenen her çağrı için `evaluation_jobs` tablosuna `waiting` durumunda bir iş yazılır. Arka plandaki worker transkript hazır olunca değerlendirmeyi başlatır; durum ekranının açık olması gerekmez. Bir iş en fazla 3 kez denenir, denemeler arasında 15 ve 60 saniye beklenir. Servis değerlendirme sırasında kapanırsa iş açılışta kuyruğa döner, hakkı bittiyse `failed` olur. İşi olmayan eski çağrılar kendiliğinden değerlendirilmez. Bu düzen tek bir Admin süreci içindir.
 
 - **Versiyonlar:** Her değerlendirme `evaluation_versions` tablosunda ayrı bir versiyondur; yeniden değerlendirme eskisini silmez. Elle yapılan düzeltmeler güncel versiyona yazılır, AI'ın kendi sonucu `ai_result` alanında değişmeden kalır. Yeniden değerlendirme hata verirse önceki versiyon güncel kalır ve hata `error_message` ile döner.
+- **İnceleme nedenleri (SCRUM-117):** AI'ın emin olmadığı sonuç `review_required` ve `review_reasons` ile döner. Bir kriter elle puanlanınca onun nedeni kalkar ve `coverage` yeniden hesaplanır. Nedeni kalan kart yalnızca `confirm_review=true` ile yayınlanır; puanı olmayan kart yayınlanmaz.
+- **Çağrı türü:** AI türü bulamazsa kart puansız döner. Şirket yöneticisi veya HR'ın seçtiği tür `selected_call_type` alanında, AI'ın bulduğu tür ise sonuçtaki `detected_call_type` alanında durur.
 - **Çağrı tarihi:** `POST /calls` isteğe bağlı `call_date` (`YYYY-MM-DD`) alır ve AIP'ye iletir. STT Service'e gönderilmez.
 - **İstek sınırı:** AI sağlayıcısının sınırı dolduğunda `GET /calls/{call_id}` yanıtında `waiting_for_llm_limit` `true` olur.
 
@@ -159,6 +161,7 @@ Company admins create teams at POST /teams and assign HR or Operators via team_i
 HR is the existing team leader role. GET /teams/{id}/report uses current team membership.
 HR (the quality analyst) or the Company Admin approves the reviewed draft at POST /calls/{id}/evaluation/publish?version={version}
 using the version returned by GET /calls/{id}/evaluation/draft. Changed drafts require another review.
+A draft with `review_required` also needs `confirm_review=true`; without it the answer is 409.
 GET /me/scorecards and GET /me/scorecards/{id} only expose that Operator's approved snapshots.
 Later edits stay private until they are published in the same way; the new card then replaces the old one, so a call
 counts once. Publishing the same content again returns 409. `published_score` in GET /calls and in the draft is what the

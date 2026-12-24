@@ -461,13 +461,22 @@ class CallService:
             current["criteria"] = criteria
         draft["agents"] = agents
         draft["overall_score"] = _overall_from_agents(agents)
+        draft["coverage"] = _coverage_from_agents(agents)
+        # From the AI's own answer, so a reason comes back when the score is taken away again.
+        version = find_version(self._session, record, record.current_version)
+        reasons = ((version and version.ai_result) or draft).get("review_reasons")
+        if reasons is not None:  # an older draft has no reasons and keeps its flag
+            draft["review_reasons"] = _open_reasons(reasons, agents)
+            draft["review_required"] = bool(draft["review_reasons"])
         draft["manually_edited"] = True
         record.evaluation_draft = draft
         save_current(self._session, record)
         self._session.commit()
         return self._review_data(record)
 
-    def rerun_evaluation(self, *, actor: User, call_id: uuid.UUID) -> CallStatusRead:
+    def rerun_evaluation(
+        self, *, actor: User, call_id: uuid.UUID, call_type: str | None = None
+    ) -> CallStatusRead:
         from app.core.config import get_settings
         from app.services.evaluation_queue import ConflictEvaluatingError, reset_job_for_rerun
 
@@ -488,6 +497,9 @@ class CallService:
         except ConflictEvaluatingError:
             raise ConflictError("Evaluation is already running") from None
         save_current(self._session, record)
+        # After save_current: the version before this evaluation keeps its own selection.
+        if call_type is not None:
+            record.selected_call_type = call_type
         self._drop_automatic_transcript_edits(record)
         record.evaluation_phase = EvaluationPhase.EVALUATING.value
         record.evaluation_error = None
@@ -640,7 +652,10 @@ class CallService:
             and isinstance(draft.get("transcript"), dict)
             and isinstance(draft["transcript"].get("segments"), list)
             and isinstance(draft.get("agents"), list)
-            and any(isinstance(agent, dict) and agent.get("criteria") for agent in draft["agents"])
+            # No agent at all is a result too: the call has no type, or only announcements.
+            and (not draft["agents"] or any(
+                isinstance(agent, dict) and agent.get("criteria") for agent in draft["agents"]
+            ))
         )
         return CallListItem(
             call_id=record.call_id,
@@ -654,6 +669,7 @@ class CallService:
             overall_score=float(score) if isinstance(score, (int, float)) else None,
             published_score=published_score,
             call_type=str(call_type) if isinstance(call_type, str) else None,
+            review_required=bool(draft.get("review_required")),
             scorecard_ready=ready,
             error_message=record.evaluation_error,
         )
@@ -671,6 +687,36 @@ def _overall_from_agents(agents: list[dict]) -> float | None:
         return None
     total = sum(weight for weight, _ in assessed)
     return round(100.0 * sum(weight * score / 5.0 for weight, score in assessed) / total, 2)
+
+
+def _coverage_from_agents(agents: list[dict]) -> float | None:
+    """The share of the criterion weights that has a score, in percent."""
+    rows = [
+        (float(row.get("weight") or 1.0), isinstance(row.get("score"), (int, float)))
+        for agent in agents
+        for row in agent.get("criteria") or []
+    ]
+    total = sum(weight for weight, _ in rows)
+    return round(100.0 * sum(weight for weight, scored in rows if scored) / total, 2) if total else None
+
+
+def _open_reasons(reasons: list[dict], agents: list[dict]) -> list[dict]:
+    """The review reasons that are left. A person settles a criterion by giving it a score, and an
+    agent without a result by scoring all its criteria."""
+    scored = {
+        (agent.get("agent"), row.get("criterion_id")): isinstance(row.get("score"), (int, float))
+        for agent in agents
+        for row in agent.get("criteria") or []
+    }
+
+    def settled(reason: dict) -> bool:
+        about = [
+            done for (agent, criterion), done in scored.items()
+            if agent == reason.get("agent") and reason.get("criterion_id") in (None, criterion)
+        ]
+        return bool(about) and all(about)
+
+    return [reason for reason in reasons if not settled(reason)]
 
 
 def _pipeline_stage(stt_stage: CallStage, phase: str) -> CallStage:

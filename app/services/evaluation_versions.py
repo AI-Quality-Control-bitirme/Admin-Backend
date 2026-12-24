@@ -10,7 +10,9 @@ from app.schemas.call import EvaluationPhase
 from app.services.tool_log import replace_tool_logs
 
 # What a person can change after the evaluation, besides the draft itself.
-TRANSCRIPT_EDITS = ("corrected_transcription_id", "speaker_corrections", "transcript_text_edits")
+MANUAL_FIELDS = (
+    "corrected_transcription_id", "speaker_corrections", "transcript_text_edits", "selected_call_type",
+)
 
 
 def find_version(session: Session, record: CallUpload, number: int | None) -> EvaluationVersion | None:
@@ -40,7 +42,7 @@ def _add(session: Session, record: CallUpload, ai_result: dict | None) -> None:
         number=record.current_version,
         ai_result=ai_result,
         draft=record.evaluation_draft,
-        **{name: getattr(record, name) for name in TRANSCRIPT_EDITS},
+        **{name: getattr(record, name) for name in MANUAL_FIELDS},
     ))
     session.flush()
 
@@ -60,15 +62,15 @@ def save_current(session: Session, record: CallUpload) -> None:
         _add(session, record, ai_result=None if edited else record.evaluation_draft)
         return
     version.draft = record.evaluation_draft
-    for name in TRANSCRIPT_EDITS:
+    for name in MANUAL_FIELDS:
         setattr(version, name, getattr(record, name))
 
 
 def use_version(session: Session, record: CallUpload, version: EvaluationVersion) -> None:
-    """Make this version the current one, with its transcript edits and tool calls."""
+    """Make this version the current one, with its manual fields and tool calls."""
     record.current_version = version.number
     record.evaluation_draft = version.draft
-    for name in TRANSCRIPT_EDITS:
+    for name in MANUAL_FIELDS:
         setattr(record, name, getattr(version, name))
     record.evaluation_phase = EvaluationPhase.COMPLETE.value
     record.evaluation_error = None

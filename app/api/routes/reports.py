@@ -23,7 +23,10 @@ publisher = require_roles(UserRole.COMPANY_ADMIN, UserRole.HR)
 
 
 @router.post("/calls/{call_id}/evaluation/publish", status_code=201)
-def publish(call_id: uuid.UUID, version: str, actor: User = Depends(publisher), db: Session = Depends(get_db)):
+def publish(
+    call_id: uuid.UUID, version: str, confirm_review: bool = False,
+    actor: User = Depends(publisher), db: Session = Depends(get_db),
+):
     call = db.scalar(select(CallUpload).where(
         CallUpload.call_id == call_id, CallUpload.company_id == actor.company_id
     ).with_for_update())
@@ -36,6 +39,8 @@ def publish(call_id: uuid.UUID, version: str, actor: User = Depends(publisher), 
         raise HTTPException(409, "A completed, scored call with a representative is required")
     if version != draft_version(draft):
         raise HTTPException(409, "Draft changed. Reload and review the latest evaluation.")
+    if draft.get("review_required") and not confirm_review:
+        raise HTTPException(409, "This scorecard needs a review. Confirm the review to publish it.")
     published = db.get(PublishedCard, call_id)
     if published and draft_version(published.card) == version:
         raise HTTPException(409, "Already published")
