@@ -30,8 +30,14 @@ def test_analyst_correction_persists_without_changing_stt(
         assert raw["speaker"] == "customer"
 
     with acting_as(team[UserRole.COMPANY_ADMIN]):
-        assert client.get(path).status_code == 200
-        assert client.patch(f"{path}/speakers", json=corrections).status_code == 403
+        corrected = client.patch(f"{path}/speakers", json={
+            **corrections, "corrections": {"segment-1": "customer"},
+        })
+        assert corrected.status_code == 200
+        assert corrected.json()["segments"][0]["speaker"] == "customer"
+    for role in (UserRole.OPERATOR, UserRole.SUPER_ADMIN):
+        with acting_as(team[role]):
+            assert client.patch(f"{path}/speakers", json=corrections).status_code == 403
     with acting_as(other_team[UserRole.HR]):
         assert client.patch(f"{path}/speakers", json=corrections).status_code == 404
 

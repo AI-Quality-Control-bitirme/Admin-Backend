@@ -18,6 +18,7 @@ from app.schemas.call import (
     CallTranscriptRead,
     CallUploadMetadata,
     EvaluationDraftUpdate,
+    EvaluationVersionRead,
     SpeakerCorrectionsUpdate,
     TranscriptEditsUpdate,
 )
@@ -35,7 +36,6 @@ router = APIRouter(prefix="/calls", tags=["calls"])
 # Company Admins and HR (quality analysts / team leaders) upload recordings; Operators
 # are the representatives being evaluated and Super Admins have no company.
 require_call_manager = require_roles(UserRole.COMPANY_ADMIN, UserRole.HR)
-require_analyst = require_roles(UserRole.HR)
 
 
 def _http_error(exc: Exception) -> HTTPException:
@@ -73,6 +73,7 @@ def upload_call(
     external_call_id: Annotated[str | None, Form()] = None,
     caller_number: Annotated[str | None, Form()] = None,
     callee_number: Annotated[str | None, Form()] = None,
+    call_date: Annotated[str | None, Form(description="Day of the call, YYYY-MM-DD")] = None,
     actor: User = Depends(require_call_manager),
     service: CallService = Depends(get_call_service),
     settings: Settings = Depends(get_settings),
@@ -83,6 +84,7 @@ def upload_call(
             external_call_id=external_call_id or None,
             caller_number=caller_number or None,
             callee_number=callee_number or None,
+            call_date=call_date or None,
         )
     except ValidationError as exc:
         raise RequestValidationError(exc.errors(include_url=False)) from exc
@@ -170,7 +172,7 @@ def get_call_status(
 def correct_speaker_roles(
     call_id: uuid.UUID,
     payload: SpeakerCorrectionsUpdate,
-    actor: User = Depends(require_analyst),
+    actor: User = Depends(require_call_manager),
     service: CallService = Depends(get_call_service),
 ) -> CallTranscriptRead:
     try:
@@ -273,6 +275,56 @@ def save_evaluation_draft(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get(
+    "/{call_id}/evaluation/versions",
+    response_model=list[EvaluationVersionRead],
+    summary="Every evaluation of the call, newest first",
+)
+def list_evaluation_versions(
+    call_id: uuid.UUID,
+    actor: User = Depends(require_call_manager),
+    service: CallService = Depends(get_call_service),
+) -> list[EvaluationVersionRead]:
+    try:
+        return service.list_evaluation_versions(actor=actor, call_id=call_id)
+    except (ForbiddenError, NotFoundError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get(
+    "/{call_id}/evaluation/versions/{number}",
+    summary="One evaluation of the call, in the shape of the draft scorecard",
+)
+def get_evaluation_version(
+    call_id: uuid.UUID,
+    number: int,
+    actor: User = Depends(require_call_manager),
+    service: CallService = Depends(get_call_service),
+) -> dict:
+    try:
+        return service.get_evaluation_version(actor=actor, call_id=call_id, number=number)
+    except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post(
+    "/{call_id}/evaluation/versions/{number}/use",
+    summary="Make an earlier evaluation the current one",
+)
+def use_evaluation_version(
+    call_id: uuid.UUID,
+    number: int,
+    actor: User = Depends(require_call_manager),
+    service: CallService = Depends(get_call_service),
+) -> dict:
+    try:
+        return service.use_evaluation_version(actor=actor, call_id=call_id, number=number)
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (ForbiddenError, NotFoundError, UpstreamUnavailableError) as exc:
         raise _http_error(exc) from exc
 
