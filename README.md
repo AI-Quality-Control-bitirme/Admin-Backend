@@ -24,8 +24,8 @@ uvicorn app.main:app --reload --port 8001
 | --- | --- | --- |
 | Super Admin | `super_admin` | Yok, platformun tamamını yönetir |
 | Company Admin | `company_admin` | Kendi şirketi |
-| HR | `hr` | Kendi şirketi |
-| Operator | `operator` | Kendi şirketi |
+| Kalite Analisti | `hr` | Kendi şirketi |
+| Temsilci | `operator` | Kendi şirketi |
 
 `POST /companies/register` şirketi ve ilk Company Admin hesabını tek işlemde oluşturur. İstek gövdesi: `company_name`, `admin_full_name`, `admin_email`, `admin_password` (en az 8 karakter). Şirket adı (büyük/küçük harf farkı gözetmeden) ya da e-posta zaten kayıtlıysa `409` döner. Parolalar bcrypt ile saklanır ve hiçbir yanıtta dönmez.
 
@@ -56,7 +56,7 @@ Uçları yalnızca `company_admin` ve `hr` rolleri kullanabilir. `operator` ve `
 
 | Uç | Açıklama |
 | --- | --- |
-| `POST /calls` | `multipart/form-data`: zorunlu `representative_id` (aktif Operator UUID) ve `audio` (MP3 veya WAV, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu ve üretilen `correlation_id` değerini döner. |
+| `POST /calls` | `multipart/form-data`: zorunlu `representative_id` (aktif Temsilci UUID) ve `audio` (MP3 veya WAV, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu ve üretilen `correlation_id` değerini döner. |
 | `GET /calls/{call_id}` | Çağrının güncel aşaması. |
 | `GET /calls/correlation/{correlation_id}` | Aynı durum, korelasyon kimliğiyle. Bilinmeyen id `404`. |
 | `GET /calls/{call_id}/evaluation/versions` | Çağrının bütün değerlendirmelerini yeniden eskiye listeler. |
@@ -82,7 +82,7 @@ STT'nin doğrulama hataları (`413`, `415`, `422`) aynı durum koduyla ve ayrın
 
 ## Konuşmacı rolü düzeltme (SCRUM-82)
 
-Önce `alembic upgrade head` çalıştırın. HR (kalite analisti), kendi şirketine
+Önce `alembic upgrade head` çalıştırın. Kalite Analisti, kendi şirketine
 ait bir çağrının rollerini `PATCH /calls/{call_id}/transcript/speakers` ile
 düzeltebilir. Company Admin de aynısını yapabilir.
 
@@ -105,7 +105,7 @@ Yüklenen her çağrı için `evaluation_jobs` tablosuna `waiting` durumunda bir
 
 - **Versiyonlar:** Her değerlendirme `evaluation_versions` tablosunda ayrı bir versiyondur; yeniden değerlendirme eskisini silmez. Elle yapılan düzeltmeler güncel versiyona yazılır, AI'ın kendi sonucu `ai_result` alanında değişmeden kalır. Yeniden değerlendirme hata verirse önceki versiyon güncel kalır ve hata `error_message` ile döner.
 - **İnceleme nedenleri (SCRUM-117):** AI'ın emin olmadığı sonuç `review_required` ve `review_reasons` ile döner. Bir kriter elle puanlanınca onun nedeni kalkar ve `coverage` yeniden hesaplanır. Nedeni kalan kart yalnızca `confirm_review=true` ile yayınlanır; puanı olmayan kart yayınlanmaz.
-- **Çağrı türü:** AI türü bulamazsa kart puansız döner. Şirket yöneticisi veya HR'ın seçtiği tür `selected_call_type` alanında, AI'ın bulduğu tür ise sonuçtaki `detected_call_type` alanında durur.
+- **Çağrı türü:** AI türü bulamazsa kart puansız döner. Şirket yöneticisi veya Kalite Analisti'nin seçtiği tür `selected_call_type` alanında, AI'ın bulduğu tür ise sonuçtaki `detected_call_type` alanında durur.
 - **Çağrı tarihi:** `POST /calls` isteğe bağlı `call_date` (`YYYY-MM-DD`) alır ve AIP'ye iletir. STT Service'e gönderilmez.
 - **İstek sınırı:** AI sağlayıcısının sınırı dolduğunda `GET /calls/{call_id}` yanıtında `waiting_for_llm_limit` `true` olur.
 
@@ -153,16 +153,16 @@ curl -H "Authorization: Bearer $TOKEN" "$BASE/representatives"
 curl -H "Authorization: Bearer $TOKEN" -F "representative_id=$OPERATOR_ID" -F "audio=@call.wav" "$BASE/calls"
 ```
 
-Admin and HR may upload. Missing or malformed IDs return 422, unauthorized selections return 403.
+Company Admin and Kalite Analisti may upload. Missing or malformed IDs return 422, unauthorized selections return 403.
 The 201 response includes `call_id`, `correlation_id`, `stage`, `representative_id` and `representative_name`.
 See /docs for tracking routes. The uploader remains a separate identity.
 
-Company admins create teams at POST /teams and assign HR or Operators via team_id on POST /users or PUT /users/{id}.
-HR is the existing team leader role. GET /teams/{id}/report uses current team membership.
-HR (the quality analyst) or the Company Admin approves the reviewed draft at POST /calls/{id}/evaluation/publish?version={version}
+Company admins create teams at POST /teams and assign Kalite Analisti or Temsilci accounts via team_id on POST /users or PUT /users/{id}.
+Kalite Analisti is the existing team leader role. GET /teams/{id}/report uses current team membership.
+Kalite Analisti or the Company Admin approves the reviewed draft at POST /calls/{id}/evaluation/publish?version={version}
 using the version returned by GET /calls/{id}/evaluation/draft. Changed drafts require another review.
 A draft with `review_required` also needs `confirm_review=true`; without it the answer is 409.
-GET /me/scorecards and GET /me/scorecards/{id} only expose that Operator's approved snapshots.
+GET /me/scorecards and GET /me/scorecards/{id} only expose that Temsilci's approved snapshots.
 Later edits stay private until they are published in the same way; the new card then replaces the old one, so a call
 counts once. Publishing the same content again returns 409. `published_score` in GET /calls and in the draft is what the
 representative sees, and `unpublished_changes` in the draft says that it differs.
