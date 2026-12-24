@@ -236,13 +236,15 @@ class CallService:
     def get_evaluation_version(self, *, actor: User, call_id: uuid.UUID, number: int) -> dict:
         record = self._get_record(actor, call_id)
         version = self._get_version(record, number)
-        return {
+        review = {
             **self._with_original_transcript(record, version.draft),
             "tool_calls": version.draft.get("tool_calls") or [],
             "version": draft_version(version.draft),
             "version_number": version.number,
             **self._publication(record, version.draft),
         }
+        review.pop("agent_traces", None)
+        return review
 
     def use_evaluation_version(self, *, actor: User, call_id: uuid.UUID, number: int) -> dict:
         self._get_record(actor, call_id)
