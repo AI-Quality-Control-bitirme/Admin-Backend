@@ -1,6 +1,6 @@
 # Admin Service
 
-Şirket, kullanıcı ve rol yönetimini sağlayan FastAPI servisi. Veriler PostgreSQL'de tutulur, şema Alembic ile yönetilir.
+Panelin FastAPI servisi: şirket, kullanıcı, takım ve rol yönetimi, çağrı yükleme, değerlendirme kuyruğu, skor kartları, yayınlama, raporlar ve ajan ayarları. Veriler PostgreSQL'de tutulur, şema Alembic ile yönetilir.
 
 ## Çalıştırma
 
@@ -56,7 +56,7 @@ Uçları yalnızca `company_admin` ve `hr` rolleri kullanabilir. `operator` ve `
 
 | Uç | Açıklama |
 | --- | --- |
-| `POST /calls` | `multipart/form-data`: zorunlu `representative_id` (aktif Temsilci UUID) ve `audio` (MP3 veya WAV, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`. `201` ile çağrı durumunu ve üretilen `correlation_id` değerini döner. |
+| `POST /calls` | `multipart/form-data`: zorunlu `representative_id` (aktif Temsilci UUID), `product_id` (acentedeki ürün kodu, ör. `1001`) ve `audio` (MP3 veya WAV, en fazla `MAX_UPLOAD_SIZE_MB`), isteğe bağlı `external_call_id`, `caller_number`, `callee_number`, `call_date`. `201` ile çağrı durumunu ve üretilen `correlation_id` değerini döner. |
 | `GET /calls/{call_id}` | Çağrının güncel aşaması. |
 | `GET /calls/correlation/{correlation_id}` | Aynı durum, korelasyon kimliğiyle. Bilinmeyen id `404`. |
 | `GET /calls/{call_id}/evaluation/versions` | Çağrının bütün değerlendirmelerini yeniden eskiye listeler. |
@@ -65,7 +65,7 @@ Uçları yalnızca `company_admin` ve `hr` rolleri kullanabilir. `operator` ve `
 | `POST /calls/{call_id}/evaluation/rerun` | Transkriptten değerlendirmeyi yeniden kuyruğa alır (`AIP_SERVICE_URL` gerekir). İsteğe bağlı gövde: `{"call_type": "booking"}`. |
 | `GET /calls/{call_id}/transcript` | Transkript hazırsa `200`, hazır değilse veya başarısız olduysa `409`. |
 
-Durum yanıtı: `call_id`, `correlation_id`, `original_filename`, `stage`, `is_terminal`, `error_message`, `uploaded_at`, `updated_at`. Sözleşme: [docs/correlation-id.md](docs/correlation-id.md).
+Durum yanıtı: `call_id`, `correlation_id`, `representative_id`, `representative_name`, `product_id`, `call_date`, `original_filename`, `stage`, `is_terminal`, `error_message`, `waiting_for_llm_limit`, `uploaded_at`, `updated_at`. Sözleşme: [docs/correlation-id.md](docs/correlation-id.md).
 
 | `stage` | Ne zaman | Son durum mu? |
 | --- | --- | --- |
@@ -73,8 +73,8 @@ Durum yanıtı: `call_id`, `correlation_id`, `original_filename`, `stage`, `is_t
 | `transcribing` | STT `processing` | Hayır |
 | `transcribed` | STT `completed`, değerlendirme başlamadı | Hayır |
 | `evaluating` | AIP değerlendirme kuyruğunda veya çalışıyor | Hayır |
-| `evaluation_complete` | AIP değerlendirmesi bitti | Evet |
-| `failed` | STT veya AIP (3 deneme sonrası) başarısız | Evet; `error_message` doludur |
+| `evaluation_complete` | AIP değerlendirmesi bitti | Evet; yeniden değerlendirme hata verdiyse önceki sonuç kalır ve `error_message` doludur |
+| `failed` | STT veya ilk değerlendirme başarısız. AIP'ye ulaşılamazsa ya da AIP 5xx dönerse iş en fazla 3 kez denenir, diğer hatalarda hemen biter | Evet; `error_message` doludur |
 
 `correlation_id`, STT'ye hem `X-Correlation-ID` başlığında hem de `correlation_id` form alanında gönderilir. STT bu değeri çağrı kaydında saklar ve `GET` yanıtlarında geri verir. Admin log satırlarında `correlation_id=` alanı vardır.
 
@@ -150,11 +150,11 @@ External clients must upgrade with the panel. Use the same bearer token for both
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" "$BASE/representatives"
-curl -H "Authorization: Bearer $TOKEN" -F "representative_id=$OPERATOR_ID" -F "audio=@call.wav" "$BASE/calls"
+curl -H "Authorization: Bearer $TOKEN" -F "representative_id=$OPERATOR_ID" -F "product_id=1001" -F "audio=@call.wav" "$BASE/calls"
 ```
 
 Company Admin and Kalite Analisti may upload. Missing or malformed IDs return 422, unauthorized selections return 403.
-The 201 response includes `call_id`, `correlation_id`, `stage`, `representative_id` and `representative_name`.
+The 201 response includes `call_id`, `correlation_id`, `stage`, `representative_id`, `representative_name` and `product_id`.
 See /docs for tracking routes. The uploader remains a separate identity.
 
 Company admins create teams at POST /teams and assign Kalite Analisti or Temsilci accounts via team_id on POST /users or PUT /users/{id}.
@@ -176,7 +176,7 @@ bağlantıları ve oturum sürümleri silinir. Farklı bir 011 migration'ına bu
 `alembic upgrade head` ile 015 migration'ını uygulayın. `PANEL_URL` güvenilir panel adresidir.
 Üretimde HTTPS, benzersiz bir JWT_SECRET, doğrulanmış SMTP_FROM, SMTP_HOST, SMTP_PORT,
 SMTP_STARTTLS=true ve gerektiğinde SMTP_USERNAME ile SMTP_PASSWORD kullanın.
-Yerel geliştirmede Compose içindeki Mailpit kutusu http://localhost:8025 adresindedir.
+Mailpit bu depoda değil, Docker-Compose deposundadır; o yığın çalışırken kutu http://localhost:8025 adresindedir.
 Backend'i Docker dışında çalıştırıyorsanız SMTP portunu ayrıca yalnızca localhost'a açın.
 
 - `POST /auth/forgot-password` gövdesi `{"email":"user@example.com"}`. Geçerli e-posta biçiminde her istek 202 döner. Hesap kontrolü ve SMTP gönderimi yanıt sonrasında çalışır. Bu yanıt teslim garantisi vermez.

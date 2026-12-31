@@ -70,7 +70,7 @@ def _http_error(exc: Exception) -> HTTPException:
 def upload_call(
     representative_id: Annotated[uuid.UUID, Form(description="Active Operator ID from GET /representatives")],
     audio: Annotated[UploadFile, File(description="Call recording in MP3 or WAV format")],
-    product_id: Annotated[str, Form(description="OTA product id, e.g. IST-NYE")],
+    product_id: Annotated[str, Form(description="OTA product id, e.g. 1001")],
     external_call_id: Annotated[str | None, Form()] = None,
     caller_number: Annotated[str | None, Form()] = None,
     callee_number: Annotated[str | None, Form()] = None,
